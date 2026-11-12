@@ -1,0 +1,208 @@
+package com.subtube.app
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** Reads public YouTube pages directly. No Google login, no API key. */
+object YouTubeRepo {
+    private const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+    private fun get(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 25_000
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Accept-Language", "en")
+        c.setRequestProperty("Cookie", "CONSENT=YES+1; SOCS=CAI")
+        try {
+            if (c.responseCode !in 200..299) throw java.io.IOException("YouTube answered ${c.responseCode}")
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun initialData(html: String): JSONObject? {
+        val start = html.indexOf("var ytInitialData = ")
+        if (start < 0) return null
+        val from = start + "var ytInitialData = ".length
+        val end = html.indexOf(";</script>", from)
+        if (end < 0) return null
+        return runCatching { JSONObject(html.substring(from, end)) }.getOrNull()
+    }
+
+    /** Collects every object stored under [key], anywhere in the tree. */
+    private fun collect(node: Any?, key: String, out: MutableList<JSONObject>) {
+        when (node) {
+            is JSONObject -> for (k in node.keys()) {
+                val v = node.opt(k)
+                if (k == key && v is JSONObject) out.add(v)
+                collect(v, key, out)
+            }
+            is JSONArray -> for (i in 0 until node.length()) collect(node.opt(i), key, out)
+        }
+    }
+
+    private fun JSONObject.path(vararg keys: Any): Any? {
+        var cur: Any? = this
+        for (k in keys) {
+            cur = when {
+                cur is JSONObject && k is String -> cur.opt(k)
+                cur is JSONArray && k is Int -> cur.opt(k)
+                else -> return null
+            }
+        }
+        return cur
+    }
+
+    private fun text(o: Any?): String = when (o) {
+        is String -> o
+        is JSONObject -> when {
+            o.has("simpleText") -> o.optString("simpleText")
+            o.has("content") -> o.optString("content")
+            o.has("runs") -> {
+                val runs = o.optJSONArray("runs")
+                (0 until (runs?.length() ?: 0)).joinToString("") { runs!!.optJSONObject(it)?.optString("text").orEmpty() }
+            }
+            else -> ""
+        }
+        else -> ""
+    }
+
+    private fun fixUrl(u: String) = if (u.startsWith("//")) "https:$u" else u
+
+    private val idRegex = Regex("\"externalId\":\"(UC[\\w-]{22})\"")
+    private val canonicalRegex = Regex("<link rel=\"canonical\" href=\"https://www\\.youtube\\.com/channel/(UC[\\w-]{22})\"")
+    private val titleRegex = Regex("<meta property=\"og:title\" content=\"([^\"]*)\"")
+    private val imageRegex = Regex("<meta property=\"og:image\" content=\"([^\"]*)\"")
+
+    private fun unescape(s: String) = s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">")
+
+    private fun channelFromPage(url: String): Channel? {
+        val html = get(url)
+        val id = idRegex.find(html)?.groupValues?.get(1) ?: canonicalRegex.find(html)?.groupValues?.get(1) ?: return null
+        val name = titleRegex.find(html)?.groupValues?.get(1)?.let(::unescape) ?: return null
+        val avatar = imageRegex.find(html)?.groupValues?.get(1)?.let(::unescape).orEmpty()
+        val handle = Regex("youtube\\.com/(@[\\w.\\-]+)").find(url)?.groupValues?.get(1).orEmpty()
+        return Channel(id, name, avatar, handle)
+    }
+
+    /** Accepts a channel name, an @handle, or a channel link. */
+    suspend fun searchChannels(query: String): List<Channel> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        when {
+            q.contains("youtube.com/") -> {
+                val url = (if (q.startsWith("http")) q else "https://$q")
+                    .replace("://m.youtube.com", "://www.youtube.com").replace("://youtube.com", "://www.youtube.com")
+                listOfNotNull(channelFromPage(url))
+            }
+            q.startsWith("@") && !q.contains(' ') -> listOfNotNull(channelFromPage("https://www.youtube.com/$q"))
+            else -> {
+                // sp=EgIQAg== restricts the search to channels.
+                val html = get("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}&sp=EgIQAg%3D%3D")
+                val found = ArrayList<JSONObject>()
+                collect(initialData(html), "channelRenderer", found)
+                found.mapNotNull { r ->
+                    val id = r.optString("channelId")
+                    if (id.isEmpty()) return@mapNotNull null
+                    val thumbs = r.path("thumbnail", "thumbnails") as? JSONArray
+                    val avatar = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                    // YouTube puts the @handle in subscriberCountText on this page.
+                    val handle = text(r.opt("subscriberCountText")).takeIf { it.startsWith("@") }.orEmpty()
+                    Channel(id, text(r.opt("title")), fixUrl(avatar), handle)
+                }.distinctBy { it.id }.take(12)
+            }
+        }
+    }
+
+    private val agoRegex = Regex("(\\d+)\\s*([a-zA-Z]+)")
+
+    /** "11h ago", "3 days ago", "Streamed 2 weeks ago" -> approximate timestamp. */
+    private fun parseAgo(s: String, now: Long): Long {
+        val m = agoRegex.find(s) ?: return now
+        val n = m.groupValues[1].toLongOrNull() ?: return now
+        val u = m.groupValues[2].lowercase()
+        val unit = when {
+            u.startsWith("mo") -> 30 * DAY_MS
+            u.startsWith("y") -> 365 * DAY_MS
+            u.startsWith("w") -> 7 * DAY_MS
+            u.startsWith("d") -> DAY_MS
+            u.startsWith("h") -> 3_600_000L
+            u.startsWith("m") -> 60_000L
+            else -> 1_000L
+        }
+        return now - n * unit
+    }
+
+    /**
+     * Latest uploads from the channel's Videos tab. Shorts live on a separate tab,
+     * so they never show up here.
+     */
+    private fun fetchVideos(ch: Channel): List<Video> {
+        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/videos")) ?: return emptyList()
+        val now = System.currentTimeMillis()
+        val out = ArrayList<Video>()
+
+        val lockups = ArrayList<JSONObject>()
+        collect(data, "lockupViewModel", lockups)
+        for (l in lockups) {
+            if (l.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") continue
+            val id = l.optString("contentId")
+            if (id.isEmpty()) continue
+            val title = text(l.path("metadata", "lockupMetadataViewModel", "title"))
+            val parts = ArrayList<JSONObject>()
+            collect(l.path("metadata", "lockupMetadataViewModel", "metadata"), "text", parts)
+            val published = parts.map { text(it) }.firstOrNull { it.contains("ago") }.orEmpty()
+            val badges = ArrayList<JSONObject>()
+            collect(l.opt("contentImage"), "thumbnailBadgeViewModel", badges)
+            val duration = badges.map { it.optString("text") }.firstOrNull { it.contains(':') }.orEmpty()
+            val sources = l.path("contentImage", "thumbnailViewModel", "image", "sources") as? JSONArray
+            val thumb = sources?.optJSONObject(sources.length() - 1)?.optString("url").orEmpty()
+            out.add(Video(id, title, ch.id, ch.name, thumb.ifEmpty { "https://i.ytimg.com/vi/$id/mqdefault.jpg" },
+                duration, published, parseAgo(published, now)))
+        }
+
+        // Older page layout.
+        val renderers = ArrayList<JSONObject>()
+        collect(data, "videoRenderer", renderers)
+        for (r in renderers) {
+            val id = r.optString("videoId")
+            if (id.isEmpty()) continue
+            val published = text(r.opt("publishedTimeText"))
+            out.add(Video(id, text(r.opt("title")), ch.id, ch.name, "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+                text(r.opt("lengthText")), published, parseAgo(published, now)))
+        }
+        // An empty page means YouTube changed its layout or blocked us; treat it as a failure
+        // so the videos we already have are kept.
+        if (out.isEmpty()) throw java.io.IOException("No videos found for ${ch.name}")
+        // Keep page order as a tie-breaker: videos with the same "3 days ago" stay newest-first.
+        return out.distinctBy { it.id }.mapIndexed { i, v -> v.copy(publishedAt = v.publishedAt - i) }
+    }
+
+    /** Refreshes every channel. Returns the names of channels that failed to load. */
+    suspend fun refreshAll(): List<String> = coroutineScope {
+        val channels = Store.state.channels
+        val results = channels.map { ch ->
+            async(Dispatchers.IO) { ch to runCatching { fetchVideos(ch) } }
+        }.awaitAll()
+        val failed = results.filter { it.second.isFailure }.map { it.first.name }
+        Store.update { s ->
+            val fresh = results.filter { it.second.isSuccess }.associate { it.first.id to it.second.getOrThrow() }
+            // A channel that failed keeps the videos we already had for it.
+            val kept = s.videos.filter { v -> v.channelId !in fresh && s.channels.any { it.id == v.channelId } }
+            val all = (fresh.values.flatten() + kept).sortedByDescending { it.publishedAt }
+            s.copy(videos = all, lastRefresh = System.currentTimeMillis(), watched = s.watched intersect all.map { it.id }.toSet())
+        }
+        failed
+    }
+}
