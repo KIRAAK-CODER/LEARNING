@@ -2,7 +2,10 @@ package com.subtube.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +29,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -35,9 +41,13 @@ import androidx.compose.ui.unit.sp
 /** One neutral dark palette with a single accent. */
 object C {
     val Bg = Color(0xFF0B0B0E)
-    val Surface = Color(0xFF16161B)
-    val SurfaceHigh = Color(0xFF202027)
-    val Outline = Color(0xFF2B2B34)
+    /** Solid surface for sheets and dialogs, which sit above everything. */
+    val Surface = Color(0xFF17171F)
+    val SurfaceHigh = Color(0xFF23232D)
+    /** Frosted panel: a faint white wash that lets the background glow through. */
+    val Glass = Color(0x12FFFFFF)
+    val GlassStrong = Color(0x1FFFFFFF)
+    val Outline = Color(0x1FFFFFFF)
     val Text = Color(0xFFF4F4F6)
     val Muted = Color(0xFF9D9DAA)
     val Accent = Color(0xFF8FA6FF)
@@ -72,9 +82,29 @@ fun SubTubeTheme(content: @Composable () -> Unit) {
     )
 }
 
+val glassBorder = Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0DFFFFFF)))
+
+/** Dark backdrop with three soft colour glows; the glass panels pick these up. */
+@Composable
+fun AppBackground(content: @Composable BoxScope.() -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(C.Bg).drawBehind {
+            fun glow(color: Color, x: Float, y: Float, r: Float) {
+                val c = Offset(size.width * x, size.height * y)
+                drawCircle(Brush.radialGradient(listOf(color, Color.Transparent), c, size.width * r), size.width * r, c)
+            }
+            glow(Color(0x665B6CFF), 0.05f, 0.02f, 0.95f)
+            glow(Color(0x332DD4BF), 1.05f, 0.42f, 0.75f)
+            glow(Color(0x3DA855F7), 0.15f, 1.0f, 0.85f)
+        },
+        content = content,
+    )
+}
+
 @Composable
 fun Card(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.Surface).padding(padding), content = content)
+    val shape = RoundedCornerShape(22.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(C.Glass).border(1.dp, glassBorder, shape).padding(padding), content = content)
 }
 
 @Composable
@@ -102,7 +132,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 fun TonalButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, onClick: () -> Unit) {
     FilledTonalButton(
         onClick = onClick, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(containerColor = C.SurfaceHigh, contentColor = C.Text),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = C.GlassStrong, contentColor = C.Text),
     ) {
         if (icon != null) Icon(icon, null, Modifier.padding(end = 8.dp).size(18.dp))
         Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)

@@ -40,19 +40,109 @@ class LogicTest {
 
     @Test
     fun urlParsing() {
-        assertEquals("m.youtube.com" to "/shorts/abc?x=1", BlockerService.splitUrl("https://m.youtube.com/shorts/abc?x=1"))
-        assertEquals("reddit.com" to "/", BlockerService.splitUrl("www.Reddit.com"))
-        assertNull(BlockerService.splitUrl("how to focus"))
-        assertNull(BlockerService.splitUrl("localhost"))
-        assertEquals("reddit.com", BlockerService.cleanDomain("https://www.reddit.com/r/all"))
-        assertTrue(BlockerService.hostMatches("old.reddit.com", "reddit.com"))
-        assertFalse(BlockerService.hostMatches("notreddit.com", "reddit.com"))
+        assertEquals("m.youtube.com" to "/shorts/abc?x=1", Blocker.splitUrl("https://m.youtube.com/shorts/abc?x=1"))
+        assertEquals("reddit.com" to "/", Blocker.splitUrl("www.Reddit.com"))
+        assertNull(Blocker.splitUrl("how to focus"))
+        assertNull(Blocker.splitUrl("localhost"))
+        assertEquals("reddit.com", Blocker.cleanDomain("https://www.reddit.com/r/all"))
+        assertTrue(Blocker.hostMatches("old.reddit.com", "reddit.com"))
+        assertFalse(Blocker.hostMatches("notreddit.com", "reddit.com"))
     }
 
     @Test
     fun adultHosts() {
-        for (h in listOf("pornhub.com", "xvideos.com", "es.xhamster.com", "javhd.com", "sex.com")) assertTrue(h, BlockerService.isAdultHost(h))
-        for (h in listOf("java.com", "essex.ac.uk", "youtube.com", "javascript.info", "github.com")) assertFalse(h, BlockerService.isAdultHost(h))
+        for (h in listOf("pornhub.com", "xvideos.com", "es.xhamster.com", "javhd.com", "sex.com")) assertTrue(h, Blocker.isAdultHost(h))
+        for (h in listOf("java.com", "essex.ac.uk", "youtube.com", "javascript.info", "github.com")) assertFalse(h, Blocker.isAdultHost(h))
+    }
+
+    @Test
+    fun appAndWebsiteVerdicts() {
+        Store.saveRule(Rule(isSite = false, target = "com.instagram.android", label = "Instagram"))
+        Store.saveRule(Rule(isSite = true, target = "reddit.com", label = "reddit.com"))
+        val limited = Rule(isSite = true, target = "x.com", label = "x.com", mode = Mode.LIMIT, limitMin = 10)
+        Store.saveRule(limited)
+        Store.update { it.copy(blockShorts = true, blockAdult = true) }
+        val s = Store.state
+
+        assertEquals(Verdict("Instagram", "You blocked this in SubTube.", Kind.APP), Blocker.forApp("com.instagram.android", s))
+        assertNull(Blocker.forApp("com.whatsapp", s))
+
+        assertEquals(Kind.SITE, Blocker.forUrl("https://old.reddit.com/r/all", s).verdict?.kind)
+        assertEquals("reddit.com", Blocker.forUrl("reddit.com", s).verdict?.what)
+        assertNull(Blocker.forUrl("notreddit.com/x", s).verdict)
+        assertNull("a search being typed is not a page", Blocker.forUrl("reddit funny posts", s).verdict)
+        assertNull(Blocker.forUrl("youtube.com/watch?v=abc", s).verdict)
+        assertEquals("YouTube Shorts", Blocker.forUrl("m.youtube.com/shorts/abc", s).verdict?.what)
+        assertNull("Reels toggle is off", Blocker.forUrl("instagram.com/reels/abc", s).verdict)
+        assertEquals("This website", Blocker.forUrl("https://www.pornhub.com/", s).verdict?.what)
+
+        // A daily limit lets the page through, reports the rule so its time is counted, then blocks.
+        val before = Blocker.forUrl("x.com/home", s)
+        assertNull(before.verdict)
+        assertEquals(listOf(limited.id), before.rules.map { it.id })
+        Store.addUsage(limited.id, 600)
+        assertEquals(Kind.SITE, Blocker.forUrl("x.com/home", s).verdict?.kind)
+    }
+
+    private lateinit var service: BlockerService
+
+    private fun overlayTexts(): List<String> {
+        val out = ArrayList<String>()
+        fun walk(v: android.view.View) {
+            if (v is android.widget.TextView) out.add(v.text.toString())
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        service.overlay.view?.let(::walk)
+        return out
+    }
+
+    private fun tapOverlay(label: String) {
+        fun find(v: android.view.View): android.view.View? {
+            if (v is android.widget.TextView && v.text.toString() == label) return v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        find(service.overlay.view!!)!!.performClick()
+    }
+
+    @Test
+    fun coverSaysKeepYourPromiseWithTheRightButton() {
+        service = org.robolectric.Robolectric.setupService(BlockerService::class.java)
+        val actions = org.robolectric.Shadows.shadowOf(service).globalActionsPerformed
+
+        service.apply(Verdict("Instagram", "You blocked this in SubTube.", Kind.APP))
+        assertTrue(overlayTexts().containsAll(listOf("Keep your promise", "Instagram is blocked", "Close app")))
+        tapOverlay("Close app")
+        assertEquals(listOf(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME), actions.toList())
+
+        service.apply(Verdict("reddit.com", "You blocked this in SubTube.", Kind.SITE))
+        assertTrue(overlayTexts().containsAll(listOf("Keep your promise", "reddit.com is blocked", "Close tab")))
+        assertFalse("only one cover at a time", overlayTexts().contains("Close app"))
+        tapOverlay("Close tab")
+        assertEquals(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK, actions.last())
+
+        service.apply(null)
+        assertTrue(overlayTexts().isEmpty())
+
+        service.showTest()
+        assertTrue(overlayTexts().containsAll(listOf("The blocker is working", "Got it")))
+        tapOverlay("Got it")
+        assertTrue(overlayTexts().isEmpty())
+    }
+
+    @Test
+    fun temporaryChannelRemovesItself() {
+        assertTrue(Store.addChannel(Channel("UC1", "Keep", "", "")))
+        assertTrue(Store.addChannel(Channel("UC2", "Temp", "", ""), days = 3))
+        Store.update { it.copy(videos = listOf(Video("v", "t", "UC2", "Temp", "", "", "", 1)), shorts = listOf(Video("s", "t", "UC2", "Temp", "", "", "", 0))) }
+        Store.lockChannels()
+        advance(2 * DAY_MS)
+        Store.purgeExpiredChannels()
+        assertEquals(2, Store.state.channels.size)
+        advance(DAY_MS + 60_000)
+        Store.purgeExpiredChannels()
+        assertEquals(listOf("UC1"), Store.state.channels.map { it.id })
+        assertTrue(Store.state.videos.isEmpty() && Store.state.shorts.isEmpty())
     }
 
     @Test
@@ -163,6 +253,13 @@ class LogicTest {
         assertTrue(videos.count { it.duration.contains(':') } > videos.size / 2)
         assertTrue(videos.count { it.published.contains("ago") } > videos.size / 2)
         assertEquals(videos.sortedByDescending { it.publishedAt }, videos)
+
+        // Shorts come only from the subscribed channels, and never mix into the videos list.
+        val shorts = Store.state.shorts
+        println("shorts -> ${shorts.size}: " + shorts.take(2))
+        assertTrue(shorts.isNotEmpty())
+        assertTrue(shorts.all { it.channelId in setOf(found[0].id, byHandle.id) && it.title.isNotBlank() && it.thumb.startsWith("https://") })
+        assertTrue(shorts.map { it.id }.intersect(videos.map { it.id }.toSet()).isEmpty())
     }
 }
 
@@ -235,7 +332,7 @@ class UiTest {
         compose.onNodeWithText("A long video title").assertIsDisplayed()
         compose.onNodeWithText("15:14").assertIsDisplayed()
         Store.lockChannels()
-        compose.onNode(androidx.compose.ui.test.hasContentDescription("Channels")).performClick()
+        compose.onNodeWithText("Channels").performClick()
         compose.onNodeWithText("Locked for", substring = true).assertIsDisplayed()
         compose.onNodeWithText("@VenomsTech").assertIsDisplayed()
         compose.onNodeWithText("Search by name, @handle or link").assertDoesNotExist()

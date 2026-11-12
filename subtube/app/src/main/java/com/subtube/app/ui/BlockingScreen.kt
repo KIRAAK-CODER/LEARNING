@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.subtube.app.AdminReceiver
+import com.subtube.app.Blocker
 import com.subtube.app.BlockerService
 import com.subtube.app.MAX_STRICT_DAYS
 import com.subtube.app.Mode
@@ -96,7 +98,9 @@ fun BlockingScreen() {
     val context = LocalContext.current
     val state = Store.state
     val strict = Store.strictActive()
-    val serviceOn = BlockerService.isEnabled(context)
+    val enabled = BlockerService.isEnabled(context)
+    // Switched on in settings is not enough: some phones quietly stop the service afterwards.
+    val serviceOn = enabled && BlockerService.running
 
     var editing by remember { mutableStateOf<Rule?>(null) }
     var pickingApp by remember { mutableStateOf(false) }
@@ -105,11 +109,23 @@ fun BlockingScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             ScreenTitle("Blocking") {
-                Box(Modifier.padding(end = 12.dp)) { if (serviceOn) Pill("Active", C.Ok) else Pill("Off", C.Danger) }
+                Box(Modifier.padding(end = 12.dp)) {
+                    when {
+                        serviceOn -> Pill("Active", C.Ok)
+                        enabled -> Pill("Stopped", C.Danger)
+                        else -> Pill("Off", C.Danger)
+                    }
+                }
             }
         }
 
-        if (!serviceOn) item { SetupCard() }
+        item {
+            when {
+                serviceOn -> ActiveCard(state.rules.size + listOf(state.blockShorts, state.blockReels, state.blockAdult).count { it })
+                enabled -> StoppedCard()
+                else -> SetupCard()
+            }
+        }
 
         item { StrictCard(strict) }
 
@@ -158,6 +174,68 @@ fun BlockingScreen() {
     editing?.let { r -> RuleEditor(r, isNew = state.rules.none { it.id == r.id }, onClose = { editing = null }) }
 }
 
+private fun openAccessibility(context: Context) =
+    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+private fun openAppInfo(context: Context) = context.startActivity(
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+)
+
+@Composable
+private fun ActiveCard(count: Int) {
+    val context = LocalContext.current
+    val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
+    Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(Icons.Rounded.Shield, C.Ok)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text("Protection is on", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (count == 0) "No blocks set up yet" else if (count == 1) "1 block active" else "$count blocks active", color = C.Muted, fontSize = 13.sp)
+            }
+        }
+        TonalButton("Test the blocker", Modifier.fillMaxWidth().padding(top = 14.dp)) {
+            BlockerService.instance?.showTest() ?: toast(context, "The blocker isn't running. Switch it off and on again in Accessibility settings.")
+        }
+        if (!unrestricted) {
+            HorizontalDivider(color = C.Outline, modifier = Modifier.padding(top = 14.dp))
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Keep it running", color = C.Text, fontSize = 15.sp)
+                    Text("Stops Android from closing the blocker to save battery", color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure { openAppInfo(context) }
+                }) { Text("Allow") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoppedCard() {
+    val context = LocalContext.current
+    Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(Icons.Rounded.Shield, C.Danger)
+            Column(Modifier.padding(start = 14.dp)) {
+                Text("Android stopped the blocker", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Nothing is being blocked right now.", color = C.Muted, fontSize = 13.sp)
+            }
+        }
+        Text(
+            "1.  Open Accessibility settings\n2.  Switch SubTube off, then on again\n3.  In App info, set Battery to Unrestricted and allow Autostart if your phone has it",
+            color = C.Text, fontSize = 14.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 14.dp, bottom = 16.dp),
+        )
+        PrimaryButton("Open Accessibility settings", Modifier.fillMaxWidth()) { openAccessibility(context) }
+        TextButton(onClick = { openAppInfo(context) }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Open App info", color = C.Muted) }
+    }
+}
+
 @Composable
 private fun SetupCard() {
     val context = LocalContext.current
@@ -177,17 +255,8 @@ private fun SetupCard() {
             "If Android says the setting is restricted, open App info, tap ⋮ at the top right and choose \"Allow restricted settings\", then try again.",
             color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
         )
-        PrimaryButton("Open Accessibility settings", Modifier.fillMaxWidth()) {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        TextButton(
-            onClick = {
-                context.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            },
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        ) { Text("Open App info", color = C.Muted) }
+        PrimaryButton("Open Accessibility settings", Modifier.fillMaxWidth()) { openAccessibility(context) }
+        TextButton(onClick = { openAppInfo(context) }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Open App info", color = C.Muted) }
     }
 }
 
@@ -256,7 +325,7 @@ private fun StrictCard(strict: Boolean) {
         text = {
             Text(
                 "For ${days(n)} you won't be able to remove or loosen any block, uninstall SubTube, or change the phone's clock. This can't be cancelled." +
-                    if (!BlockerService.isEnabled(context)) "\n\nThe blocker is still off. Turn it on first, or nothing will be enforced." else ""
+                    if (!(BlockerService.isEnabled(context) && BlockerService.running)) "\n\nThe blocker isn't running. Turn it on first, or nothing will be enforced." else ""
             )
         },
         confirmButton = { TextButton(onClick = { Store.startStrict(n); confirm = false }) { Text("Start lock", color = C.Danger) } },
@@ -394,7 +463,7 @@ private fun TimeButton(text: String, modifier: Modifier, onClick: () -> Unit) {
 @Composable
 private fun SiteDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
-    val domain = BlockerService.cleanDomain(text)
+    val domain = Blocker.cleanDomain(text)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = C.Surface,

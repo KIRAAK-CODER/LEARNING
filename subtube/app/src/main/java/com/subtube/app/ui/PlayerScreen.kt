@@ -8,6 +8,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -44,7 +47,7 @@ import com.subtube.app.Store
 import com.subtube.app.Video
 
 @Composable
-fun PlayerScreen(video: Video, onBack: () -> Unit) {
+fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as Activity
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -60,6 +63,8 @@ fun PlayerScreen(video: Video, onBack: () -> Unit) {
     val playerView = remember {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
+            // The view is 16:9 by default; a Short fills a tall 9:16 box instead.
+            if (vertical) matchParent()
             addFullscreenListener(object : FullscreenListener {
                 override fun onEnterFullscreen(fullscreenView_: View, exitFullscreen_: () -> Unit) {
                     fullscreenView = fullscreenView_
@@ -120,9 +125,11 @@ fun PlayerScreen(video: Video, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             TopBar("", onBack)
-            AndroidView(factory = { playerView }, modifier = Modifier.fillMaxWidth())
+            if (vertical) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                AndroidView(factory = { playerView }, modifier = Modifier.aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(16.dp)))
+            } else AndroidView(factory = { playerView }, modifier = Modifier.fillMaxWidth())
             Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                Text(video.title, color = C.Text, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+                Text(video.title, color = C.Text, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = if (vertical) 2 else 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(avatar, video.channelName, 36)
                     Column(Modifier.padding(start = 12.dp)) {

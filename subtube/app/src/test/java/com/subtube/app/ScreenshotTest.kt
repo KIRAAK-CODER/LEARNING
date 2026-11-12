@@ -36,6 +36,21 @@ class ScreenshotTest {
     }
 
     @Test
+    fun cover() {
+        val service = org.robolectric.Robolectric.setupService(BlockerService::class.java)
+        service.apply(Verdict("Instagram", "You have used today's 30 min. It opens again tomorrow.", Kind.APP))
+        val view = service.overlay.view!!
+        val w = 1233
+        val h = 2673
+        view.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, w, h)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        File("build/screenshots").mkdirs()
+        File("build/screenshots/4-cover.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
     fun screens() {
         Store.update {
             AppState(
@@ -43,6 +58,10 @@ class ScreenshotTest {
                 videos = listOf(
                     Video("v1", "I Recreated the Most Viral Gaming Hard Drive!", "UC1", "Venom's Tech", "", "12:40", "5 hours ago", 3),
                     Video("v2", "Macbook Review: It's Not About That", "UC2", "Marques Brownlee", "", "15:14", "2 days ago", 2),
+                ),
+                shorts = listOf(
+                    Video("s1", "This can SEE sound!", "UC2", "Marques Brownlee", "", "", "2.7M views", 0),
+                    Video("s2", "The smallest gaming PC", "UC1", "Venom's Tech", "", "", "810K views", 0),
                 ),
                 watched = setOf("v2"),
                 lastRefresh = System.currentTimeMillis(),
@@ -56,6 +75,11 @@ class ScreenshotTest {
         }
         Store.addUsage(Store.state.rules[0].id, 12 * 60)
         shot("1-feed")
+        compose.onNodeWithText("Shorts").performClick()
+        shot("5-shorts")
+        compose.onNodeWithText("Channels").performClick()
+        shot("6-channels")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Blocking").performClick()
         shot("2-blocking-top")
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Snapchat"))

@@ -189,19 +189,53 @@ object YouTubeRepo {
         return out.distinctBy { it.id }.mapIndexed { i, v -> v.copy(publishedAt = v.publishedAt - i) }
     }
 
+    /**
+     * Shorts from the channel's own Shorts tab. A channel without one is redirected to its
+     * Home tab, so the selected tab is checked before anything is read.
+     */
+    private fun fetchShorts(ch: Channel): List<Video> {
+        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/shorts")) ?: return emptyList()
+        val tabs = ArrayList<JSONObject>()
+        collect(data, "tabRenderer", tabs)
+        if (tabs.none { it.optBoolean("selected") && it.optString("title") == "Shorts" }) return emptyList()
+        val items = ArrayList<JSONObject>()
+        collect(data, "shortsLockupViewModel", items)
+        return items.mapNotNull { s ->
+            val id = (s.path("onTap", "innertubeCommand", "reelWatchEndpoint", "videoId") as? String).orEmpty()
+            if (id.isEmpty()) return@mapNotNull null
+            val sources = s.path("thumbnailViewModel", "image", "sources") as? JSONArray
+            val thumb = sources?.optJSONObject(sources.length() - 1)?.optString("url").orEmpty()
+            Video(
+                id, text(s.path("overlayMetadata", "primaryText")), ch.id, ch.name,
+                thumb.ifEmpty { "https://i.ytimg.com/vi/$id/frame0.jpg" }, "", text(s.path("overlayMetadata", "secondaryText")), 0,
+            )
+        }.distinctBy { it.id }.take(30)
+    }
+
     /** Refreshes every channel. Returns the names of channels that failed to load. */
     suspend fun refreshAll(): List<String> = coroutineScope {
+        Store.purgeExpiredChannels()
         val channels = Store.state.channels
         val results = channels.map { ch ->
-            async(Dispatchers.IO) { ch to runCatching { fetchVideos(ch) } }
+            // Shorts are a bonus: if that page fails, the channel's videos still count as loaded.
+            async(Dispatchers.IO) { Triple(ch, runCatching { fetchVideos(ch) }, runCatching { fetchShorts(ch) }.getOrNull()) }
         }.awaitAll()
         val failed = results.filter { it.second.isFailure }.map { it.first.name }
         Store.update { s ->
+            val live = s.channels.map { it.id }.toSet()
             val fresh = results.filter { it.second.isSuccess }.associate { it.first.id to it.second.getOrThrow() }
             // A channel that failed keeps the videos we already had for it.
-            val kept = s.videos.filter { v -> v.channelId !in fresh && s.channels.any { it.id == v.channelId } }
-            val all = (fresh.values.flatten() + kept).sortedByDescending { it.publishedAt }
-            s.copy(videos = all, lastRefresh = System.currentTimeMillis(), watched = s.watched intersect all.map { it.id }.toSet())
+            val kept = s.videos.filter { v -> v.channelId !in fresh && v.channelId in live }
+            val all = (fresh.values.flatten() + kept).filter { it.channelId in live }.sortedByDescending { it.publishedAt }
+
+            val freshShorts = results.filter { it.third != null }.associate { it.first.id to it.third!! }
+            val shortsByChannel = channels.filter { it.id in live }.map { ch -> freshShorts[ch.id] ?: s.shorts.filter { it.channelId == ch.id } }
+            // Shorts carry no date, so take turns: every channel's newest first, then second newest, and so on.
+            val depth = shortsByChannel.maxOfOrNull { it.size } ?: 0
+            val shorts = (0 until depth).flatMap { i -> shortsByChannel.mapNotNull { it.getOrNull(i) } }
+
+            val ids = (all + shorts).map { it.id }.toSet()
+            s.copy(videos = all, shorts = shorts, lastRefresh = System.currentTimeMillis(), watched = s.watched intersect ids)
         }
         failed
     }

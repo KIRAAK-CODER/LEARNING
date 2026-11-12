@@ -22,7 +22,14 @@ const val CHANNEL_LOCK_DAYS = 30
 /** Once you start editing the channel list, it locks itself after this long. */
 const val EDIT_WINDOW_MS = DAY_MS
 
-data class Channel(val id: String, val name: String, val avatar: String, val handle: String)
+data class Channel(
+    val id: String,
+    val name: String,
+    val avatar: String,
+    val handle: String,
+    /** Trusted-clock time at which a temporary channel removes itself; 0 = keep. */
+    val expiresAt: Long = 0,
+)
 
 data class Video(
     val id: String,
@@ -52,6 +59,8 @@ data class Rule(
 data class AppState(
     val channels: List<Channel> = emptyList(),
     val videos: List<Video> = emptyList(),
+    /** Shorts from the subscribed channels only; `published` holds the view count text. */
+    val shorts: List<Video> = emptyList(),
     val watched: Set<String> = emptySet(),
     val rules: List<Rule> = emptyList(),
     val blockShorts: Boolean = false,
@@ -181,17 +190,34 @@ object Store {
         return if (windowOpen) s else s.copy(editWindowStart = now, channelLockUntil = 0)
     }
 
-    fun addChannel(c: Channel): Boolean {
+    /** [days] = null keeps the channel; otherwise it removes itself after that many days. */
+    fun addChannel(c: Channel, days: Int? = null): Boolean {
         if (channelLockRemaining() > 0 || state.channels.any { it.id == c.id }) return false
-        update { touchEditWindow(it).let { s -> s.copy(channels = s.channels + c) } }
+        val channel = c.copy(expiresAt = if (days == null) 0 else TrustedClock.now() + days * DAY_MS)
+        update { touchEditWindow(it).let { s -> s.copy(channels = s.channels + channel) } }
         return true
+    }
+
+    /** Drops temporary channels whose time is up. Runs regardless of the list lock. */
+    fun purgeExpiredChannels() {
+        val now = TrustedClock.now()
+        if (state.channels.none { it.expiresAt != 0L && it.expiresAt <= now }) return
+        update { s ->
+            val keep = s.channels.filter { it.expiresAt == 0L || it.expiresAt > now }
+            val ids = keep.map { it.id }.toSet()
+            s.copy(channels = keep, videos = s.videos.filter { it.channelId in ids }, shorts = s.shorts.filter { it.channelId in ids })
+        }
     }
 
     fun removeChannel(id: String): Boolean {
         if (channelLockRemaining() > 0) return false
         update {
             touchEditWindow(it).let { s ->
-                s.copy(channels = s.channels.filter { c -> c.id != id }, videos = s.videos.filter { v -> v.channelId != id })
+                s.copy(
+                    channels = s.channels.filter { c -> c.id != id },
+                    videos = s.videos.filter { v -> v.channelId != id },
+                    shorts = s.shorts.filter { v -> v.channelId != id },
+                )
             }
         }
         return true
@@ -286,13 +312,10 @@ object Store {
 
     private fun encode(s: AppState) = JSONObject().apply {
         put("channels", JSONArray(s.channels.map {
-            JSONObject().put("id", it.id).put("name", it.name).put("avatar", it.avatar).put("handle", it.handle)
+            JSONObject().put("id", it.id).put("name", it.name).put("avatar", it.avatar).put("handle", it.handle).put("expiresAt", it.expiresAt)
         }))
-        put("videos", JSONArray(s.videos.map {
-            JSONObject().put("id", it.id).put("title", it.title).put("channelId", it.channelId)
-                .put("channelName", it.channelName).put("thumb", it.thumb).put("duration", it.duration)
-                .put("published", it.published).put("publishedAt", it.publishedAt)
-        }))
+        put("videos", JSONArray(s.videos.map(::encodeVideo)))
+        put("shorts", JSONArray(s.shorts.map(::encodeVideo)))
         put("watched", JSONArray(s.watched.toList()))
         put("rules", JSONArray(s.rules.map {
             JSONObject().put("id", it.id).put("isSite", it.isSite).put("target", it.target).put("label", it.label)
@@ -307,19 +330,24 @@ object Store {
         put("lastRefresh", s.lastRefresh)
     }
 
+    private fun encodeVideo(v: Video) = JSONObject().put("id", v.id).put("title", v.title).put("channelId", v.channelId)
+        .put("channelName", v.channelName).put("thumb", v.thumb).put("duration", v.duration)
+        .put("published", v.published).put("publishedAt", v.publishedAt)
+
+    private fun decodeVideo(o: JSONObject) = Video(
+        o.getString("id"), o.getString("title"), o.getString("channelId"), o.getString("channelName"),
+        o.optString("thumb"), o.optString("duration"), o.optString("published"), o.optLong("publishedAt"),
+    )
+
     private fun <T> JSONArray?.items(read: (JSONObject) -> T): List<T> =
         if (this == null) emptyList() else (0 until length()).map { read(getJSONObject(it)) }
 
     private fun decode(o: JSONObject) = AppState(
         channels = o.optJSONArray("channels").items {
-            Channel(it.getString("id"), it.getString("name"), it.optString("avatar"), it.optString("handle"))
+            Channel(it.getString("id"), it.getString("name"), it.optString("avatar"), it.optString("handle"), it.optLong("expiresAt"))
         },
-        videos = o.optJSONArray("videos").items {
-            Video(
-                it.getString("id"), it.getString("title"), it.getString("channelId"), it.getString("channelName"),
-                it.optString("thumb"), it.optString("duration"), it.optString("published"), it.optLong("publishedAt"),
-            )
-        },
+        videos = o.optJSONArray("videos").items(::decodeVideo),
+        shorts = o.optJSONArray("shorts").items(::decodeVideo),
         watched = o.optJSONArray("watched")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
         rules = o.optJSONArray("rules").items {
             Rule(
