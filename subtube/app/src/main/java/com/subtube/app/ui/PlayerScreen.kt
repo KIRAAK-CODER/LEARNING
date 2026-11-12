@@ -7,15 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -25,6 +22,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -85,9 +83,9 @@ fun PlayerScreen(video: Video, onBack: () -> Unit) {
                     override fun onError(youTubePlayer: YouTubePlayer, e: PlayerConstants.PlayerError) {
                         error = when (e) {
                             PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
-                                "The channel has switched off playback outside YouTube for this video."
+                                "This channel doesn't allow this video to play outside YouTube."
                             PlayerConstants.PlayerError.VIDEO_NOT_FOUND -> "This video is no longer available."
-                            else -> "The video could not be played. Check your internet and try again."
+                            else -> "This video couldn't be played. Check your connection and try again."
                         }
                     }
                 },
@@ -118,17 +116,21 @@ fun PlayerScreen(video: Video, onBack: () -> Unit) {
         }
     }
 
+    val avatar = Store.state.channels.firstOrNull { it.id == video.channelId }?.avatar.orEmpty()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = C.Text) }
+            TopBar("", onBack)
             AndroidView(factory = { playerView }, modifier = Modifier.fillMaxWidth())
-            Column(Modifier.padding(18.dp)) {
-                Text(video.title, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    listOf(video.channelName, video.published).filter { it.isNotEmpty() }.joinToString("  ·  "),
-                    color = C.Cyan, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp),
-                )
-                error?.let { Text(it, color = C.Danger, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp)) }
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                Text(video.title, color = C.Text, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(avatar, video.channelName, 36)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(video.channelName, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        if (video.published.isNotEmpty()) Text(video.published, color = C.Muted, fontSize = 13.sp)
+                    }
+                }
+                error?.let { Card(Modifier.padding(top = 20.dp)) { Text(it, color = C.Danger, fontSize = 14.sp, lineHeight = 20.sp) } }
             }
         }
         fullscreenView?.let { view ->

@@ -7,25 +7,20 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,20 +28,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.subtube.app.ui.BlockingScreen
 import com.subtube.app.ui.C
 import com.subtube.app.ui.ChannelsScreen
 import com.subtube.app.ui.PlayerScreen
 import com.subtube.app.ui.SubTubeScreen
 import com.subtube.app.ui.SubTubeTheme
-import com.subtube.app.ui.screenGlow
 import com.subtube.app.ui.ticker
 
 class MainActivity : ComponentActivity() {
@@ -93,40 +81,31 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
     var playing by remember { mutableStateOf<Video?>(null) }
     var managing by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize().background(screenGlow)) {
+    Box(Modifier.fillMaxSize().background(C.Bg)) {
         val video = playing
         when {
             video != null -> PlayerScreen(video) { playing = null }
             managing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ChannelsScreen { managing = false } }
-            else -> Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            else -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 Box(Modifier.weight(1f)) {
                     if (tab == 0) SubTubeScreen(onPlay = { playing = it }, onManage = { managing = true })
                     else BlockingScreen()
                 }
-                Row(
-                    Modifier.fillMaxWidth().background(C.Surface).padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NavItem("SUBTUBE", Icons.Rounded.PlayArrow, tab == 0, Modifier.weight(1f)) { setTab(0) }
-                    NavItem("BLOCKING", Icons.Rounded.Shield, tab == 1, Modifier.weight(1f)) { setTab(1) }
+                NavigationBar(containerColor = C.Surface) {
+                    val colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = C.Accent, selectedTextColor = C.Text, indicatorColor = C.Accent.copy(alpha = 0.16f),
+                        unselectedIconColor = C.Muted, unselectedTextColor = C.Muted,
+                    )
+                    NavigationBarItem(
+                        selected = tab == 0, onClick = { setTab(0) }, colors = colors, label = { Text("Videos") },
+                        icon = { Icon(if (tab == 0) Icons.Rounded.SmartDisplay else Icons.Outlined.SmartDisplay, null) },
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1, onClick = { setTab(1) }, colors = colors, label = { Text("Blocking") },
+                        icon = { Icon(if (tab == 1) Icons.Rounded.Shield else Icons.Outlined.Shield, null) },
+                    )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun NavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val color = if (selected) C.Cyan else C.Dim
-    Row(
-        modifier.height(48.dp).clip(RoundedCornerShape(14.dp))
-            .background(if (selected) C.Cyan.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
-        Box(Modifier.width(8.dp))
-        Text(label, color = color, fontSize = 12.sp, letterSpacing = 2.sp, fontFamily = FontFamily.Monospace)
     }
 }

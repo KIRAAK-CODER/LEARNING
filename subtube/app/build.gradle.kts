@@ -14,8 +14,8 @@ android {
         applicationId = "com.subtube.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     // The signing key stays out of git. Put subtube.jks next to this file and a keystore.properties
@@ -31,6 +31,10 @@ android {
             storePassword = keystoreProps.getProperty("storePassword")
             keyAlias = keystoreProps.getProperty("keyAlias")
             keyPassword = keystoreProps.getProperty("keyPassword")
+            // Sign with every scheme so the APK installs on any Android version and vendor installer.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
     buildTypes {

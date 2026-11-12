@@ -83,8 +83,8 @@ class BlockerService : AccessibilityService() {
             Store.blockReason(r)?.let { return block(r.label, it) }
         }
 
-        if (s.blockShorts && pkg == YOUTUBE && anyVisible(root, YOUTUBE, SHORTS_IDS)) return leaveFeed("Shorts")
-        if (s.blockReels && pkg == INSTAGRAM && anyVisible(root, INSTAGRAM, REELS_IDS)) return leaveFeed("Reels")
+        if (s.blockShorts && pkg == YOUTUBE && anyVisible(root, YOUTUBE, SHORTS_IDS)) return leaveFeed("YouTube Shorts")
+        if (s.blockReels && pkg == INSTAGRAM && anyVisible(root, INSTAGRAM, REELS_IDS)) return leaveFeed("Instagram Reels")
         feedFirstSeenAt = 0
 
         BROWSER_URL_IDS[pkg]?.let { checkBrowser(root, it, s) }
@@ -107,7 +107,7 @@ class BlockerService : AccessibilityService() {
             }
             now - feedFirstSeenAt > 1200 -> {
                 feedFirstSeenAt = 0
-                block(name, "Blocked")
+                block(name, SWITCHED_OFF)
             }
         }
     }
@@ -127,9 +127,9 @@ class BlockerService : AccessibilityService() {
         activeSiteRules = matching
         for (r in matching) Store.blockReason(r)?.let { return block(r.label, it) }
 
-        if (s.blockShorts && hostMatches(host, "youtube.com") && path.startsWith("/shorts")) return block("Shorts", "Blocked")
-        if (s.blockReels && hostMatches(host, "instagram.com") && path.startsWith("/reel")) return block("Reels", "Blocked")
-        if (s.blockAdult && isAdultHost(host)) return block("Adult website", "Blocked")
+        if (s.blockShorts && hostMatches(host, "youtube.com") && path.startsWith("/shorts")) return block("YouTube Shorts", SWITCHED_OFF)
+        if (s.blockReels && hostMatches(host, "instagram.com") && path.startsWith("/reel")) return block("Instagram Reels", SWITCHED_OFF)
+        if (s.blockAdult && isAdultHost(host)) return block("This website", "Adult websites are switched off in SubTube.")
     }
 
     /**
@@ -144,7 +144,7 @@ class BlockerService : AccessibilityService() {
         val aboutUs = has("SubTube") && TAMPER_WORDS.any(::has)
         val clock = CLOCK_WORDS.any(::has)
         if (!aboutUs && !clock) return false
-        block("Settings", "Strict Lock is on — this screen opens again when it ends")
+        block("This screen", "Strict Lock is on. It opens again when the lock ends.")
         return true
     }
 
@@ -165,11 +165,12 @@ class BlockerService : AccessibilityService() {
     companion object {
         const val YOUTUBE = "com.google.android.youtube"
         const val INSTAGRAM = "com.instagram.android"
+        private const val SWITCHED_OFF = "You switched this off in SubTube."
 
         // View ids of the full-screen Shorts / Reels players. They can change with app updates;
         // this is the one place to edit if a new YouTube or Instagram version slips through.
-        val SHORTS_IDS = listOf("reel_recycler", "reel_player_page_container", "reel_watch_fragment_root", "reel_watch_player")
-        val REELS_IDS = listOf("clips_viewer_view_pager", "clips_viewer_container", "clips_video_container")
+        val SHORTS_IDS = listOf("reel_recycler", "reel_watch_fragment_root", "reel_player_page_container", "reel_watch_player", "shorts_player")
+        val REELS_IDS = listOf("clips_viewer_view_pager", "clips_view_pager", "root_clips_layout", "clips_viewer")
 
         /** Address-bar view ids for each supported browser. */
         val BROWSER_URL_IDS: Map<String, List<String>> = buildMap {

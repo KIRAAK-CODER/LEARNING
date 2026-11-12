@@ -56,7 +56,7 @@ class ScreenshotTest {
         }
         Store.addUsage(Store.state.rules[0].id, 12 * 60)
         shot("1-feed")
-        compose.onNodeWithText("BLOCKING").performClick()
+        compose.onNodeWithText("Blocking").performClick()
         shot("2-blocking-top")
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Snapchat"))
         shot("3-blocking-rules")

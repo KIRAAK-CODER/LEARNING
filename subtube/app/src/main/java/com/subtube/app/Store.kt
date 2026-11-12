@@ -270,15 +270,15 @@ object Store {
 
     /** Why this rule blocks right now, or null if it currently allows access. */
     fun blockReason(rule: Rule): String? = when (rule.mode) {
-        Mode.BLOCK -> "Blocked"
+        Mode.BLOCK -> "You blocked this in SubTube."
         Mode.LIMIT ->
-            if (usedSeconds(rule.id) >= rule.limitMin * 60) "Daily limit of ${fmtMinutes(rule.limitMin)} used up" else null
+            if (usedSeconds(rule.id) >= rule.limitMin * 60) "You have used today's ${fmtMinutes(rule.limitMin)}. It opens again tomorrow." else null
         Mode.SCHEDULE -> {
             val c = Calendar.getInstance()
             val m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
             val inside = if (rule.startMin <= rule.endMin) m in rule.startMin until rule.endMin
             else m >= rule.startMin || m < rule.endMin
-            if (inside) "Blocked until ${fmtClock(rule.endMin)}" else null
+            if (inside) "Blocked on your schedule until ${fmtClock(rule.endMin)}." else null
         }
     }
 

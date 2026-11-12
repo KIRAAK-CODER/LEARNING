@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -176,26 +177,31 @@ class UiTest {
         Store.update { AppState() }
     }
 
+    // While a bottom sheet settles, touch coordinates are unreliable under Robolectric,
+    // so trigger the control's click action directly.
+    private fun tapInSheet(text: String) = compose.onNodeWithText(text)
+        .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+
     private fun scrollTo(text: String) = compose.onNode(androidx.compose.ui.test.hasScrollAction())
         .performScrollToNode(androidx.compose.ui.test.hasText(text))
 
     @Test
     fun editAndDeleteRuleThroughTheUi() {
         Store.saveRule(Rule(isSite = true, target = "reddit.com", label = "reddit.com"))
-        compose.onNodeWithText("Pick your channels").assertIsDisplayed()
-        compose.onNodeWithText("BLOCKING").performClick()
-        compose.onNodeWithText("Nothing is being blocked yet").assertIsDisplayed()
+        compose.onNodeWithText("Choose your channels").assertIsDisplayed()
+        compose.onNodeWithText("Blocking").performClick()
+        compose.onNodeWithText("Turn on the blocker").assertIsDisplayed()
         scrollTo("Always blocked")
         compose.onNodeWithText("reddit.com").performClick()
-        compose.onNodeWithText("Daily limit").performClick()
-        compose.onNodeWithText("30 min per day").assertIsDisplayed()
-        compose.onNodeWithText("Save").performClick()
+        tapInSheet("Daily limit")
+        compose.onNodeWithText("Time allowed per day").assertExists()
+        tapInSheet("Save")
         compose.waitForIdle()
         assertEquals(Mode.LIMIT, Store.state.rules.single().mode)
         compose.onNodeWithText("0 min of 30 min used today").assertIsDisplayed()
 
         compose.onNodeWithText("reddit.com").performClick()
-        compose.onNodeWithText("Delete").performClick()
+        tapInSheet("Remove block")
         compose.waitForIdle()
         assertTrue(Store.state.rules.isEmpty())
     }
@@ -203,17 +209,17 @@ class UiTest {
     @Test
     fun strictLockShowsCountdownAndKeepsRules() {
         Store.saveRule(Rule(isSite = false, target = "com.instagram.android", label = "Instagram"))
-        compose.onNodeWithText("BLOCKING").performClick()
-        scrollTo("Activate Strict Lock")
-        compose.onNodeWithText("Activate Strict Lock").performClick()
-        compose.onNodeWithText("Lock it").performClick()
+        compose.onNodeWithText("Blocking").performClick()
+        scrollTo("Start Strict Lock")
+        compose.onNodeWithText("Start Strict Lock").performClick()
+        compose.onNodeWithText("Start lock").performClick()
         compose.waitForIdle()
         assertTrue(Store.strictActive())
-        compose.onNodeWithText("Strict lock active", ignoreCase = true).assertIsDisplayed()
+        compose.onNodeWithText("7d 0h left").assertExists()
         scrollTo("Instagram")
         compose.onNodeWithText("Instagram").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("Remove block").assertDoesNotExist()
         assertEquals(1, Store.state.rules.size)
     }
 
@@ -230,8 +236,8 @@ class UiTest {
         compose.onNodeWithText("15:14").assertIsDisplayed()
         Store.lockChannels()
         compose.onNode(androidx.compose.ui.test.hasContentDescription("Channels")).performClick()
-        compose.onNodeWithText("List locked", ignoreCase = true).assertIsDisplayed()
+        compose.onNodeWithText("Locked for", substring = true).assertIsDisplayed()
         compose.onNodeWithText("@VenomsTech").assertIsDisplayed()
-        compose.onNodeWithText("Channel name, @handle or link").assertDoesNotExist()
+        compose.onNodeWithText("Search by name, @handle or link").assertDoesNotExist()
     }
 }

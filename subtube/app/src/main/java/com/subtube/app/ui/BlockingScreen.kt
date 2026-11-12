@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.subtube.app.ui
 
 import android.app.TimePickerDialog
@@ -8,8 +10,6 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,23 +20,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NoAdultContent
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,8 +63,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,7 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.subtube.app.AdminReceiver
-import com.subtube.app.AppState
 import com.subtube.app.BlockerService
 import com.subtube.app.MAX_STRICT_DAYS
 import com.subtube.app.Mode
@@ -68,9 +84,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private const val LOCKED_MSG = "Strict Lock is on. You can add blocks, but not loosen them."
+private const val LOCKED_MSG = "Strict Lock is on. You can add blocks, but not remove or loosen them."
 
-private fun toast(c: Context, msg: String) = Toast.makeText(c, msg, Toast.LENGTH_SHORT).show()
+private fun toast(c: Context, msg: String) = Toast.makeText(c, msg, Toast.LENGTH_LONG).show()
+
+private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
 
 @Composable
 fun BlockingScreen() {
@@ -84,60 +102,48 @@ fun BlockingScreen() {
     var pickingApp by remember { mutableStateOf(false) }
     var addingSite by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Header("BLOCKING", if (serviceOn) "shield online" else "shield offline") }
-
-        if (!serviceOn) item {
-            Panel(Modifier.padding(horizontal = 16.dp), glow = C.Danger) {
-                Label("Blocker is off", C.Danger)
-                Text("Nothing is being blocked yet", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                Text(
-                    "Turn on SubTube under Accessibility → Installed apps. If Android says the setting is restricted, " +
-                        "open App info first, tap ⋮ at the top right and choose \"Allow restricted settings\".",
-                    color = C.Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
-                )
-                NeonButton("Open Accessibility settings", Modifier.fillMaxWidth(), danger = true) {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-                GhostButton("App info", Modifier.fillMaxWidth().padding(top = 8.dp), C.Dim) {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item {
+            ScreenTitle("Blocking") {
+                Box(Modifier.padding(end = 12.dp)) { if (serviceOn) Pill("Active", C.Ok) else Pill("Off", C.Danger) }
             }
         }
 
-        item { StrictPanel(strict) }
+        if (!serviceOn) item { SetupCard() }
 
+        item { StrictCard(strict) }
+
+        item { SectionTitle("Quick blocks", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
         item {
-            Panel(Modifier.padding(horizontal = 16.dp)) {
-                Label("Quick blocks")
-                ToggleRow("YouTube Shorts", "In the YouTube app and in browsers", state.blockShorts) { on ->
+            Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                ToggleRow(Icons.Rounded.SlowMotionVideo, "YouTube Shorts", "App and browser", state.blockShorts) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockShorts = v) }) toast(context, LOCKED_MSG)
                 }
-                ToggleRow("Instagram Reels", "In the Instagram app and in browsers", state.blockReels) { on ->
+                HorizontalDivider(color = C.Outline)
+                ToggleRow(Icons.Rounded.VideoLibrary, "Instagram Reels", "App and browser", state.blockReels) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockReels = v) }) toast(context, LOCKED_MSG)
                 }
-                ToggleRow("Adult websites", "In all supported browsers", state.blockAdult) { on ->
+                HorizontalDivider(color = C.Outline)
+                ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "In your browser", state.blockAdult) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
                 }
             }
         }
 
-        item {
-            Row(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NeonButton("+ Block an app", Modifier.weight(1f)) { pickingApp = true }
-                NeonButton("+ Block a website", Modifier.weight(1f)) { addingSite = true }
+        item { SectionTitle("Apps and websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
+        if (state.rules.isNotEmpty()) item {
+            Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                state.rules.forEachIndexed { i, r ->
+                    if (i > 0) HorizontalDivider(color = C.Outline)
+                    RuleRow(r) { if (strict) toast(context, LOCKED_MSG) else editing = r }
+                }
             }
         }
-
-        item { Label("Your rules (${state.rules.size})", modifier = Modifier.padding(start = 20.dp, top = 8.dp)) }
-        if (state.rules.isEmpty()) item {
-            Text("No rules yet. Block an app or a website above.", color = C.Dim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
-        }
-        items(state.rules, key = { it.id }) { r ->
-            RuleRow(r) { if (strict) toast(context, LOCKED_MSG) else editing = r }
+        item {
+            Row(Modifier.padding(horizontal = 16.dp).padding(top = if (state.rules.isEmpty()) 0.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TonalButton("Add app", Modifier.weight(1f), Icons.Rounded.Add) { pickingApp = true }
+                TonalButton("Add website", Modifier.weight(1f), Icons.Rounded.Add) { addingSite = true }
+            }
         }
     }
 
@@ -153,37 +159,81 @@ fun BlockingScreen() {
 }
 
 @Composable
-private fun StrictPanel(strict: Boolean) {
+private fun SetupCard() {
+    val context = LocalContext.current
+    Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(Icons.Rounded.Shield, C.Danger)
+            Column(Modifier.padding(start = 14.dp)) {
+                Text("Turn on the blocker", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Nothing is blocked until you do this.", color = C.Muted, fontSize = 13.sp)
+            }
+        }
+        Text(
+            "1.  Open Accessibility settings\n2.  Tap SubTube under Installed apps\n3.  Switch it on",
+            color = C.Text, fontSize = 14.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 14.dp),
+        )
+        Text(
+            "If Android says the setting is restricted, open App info, tap ⋮ at the top right and choose \"Allow restricted settings\", then try again.",
+            color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+        )
+        PrimaryButton("Open Accessibility settings", Modifier.fillMaxWidth()) {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        TextButton(
+            onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) { Text("Open App info", color = C.Muted) }
+    }
+}
+
+@Composable
+private fun StrictCard(strict: Boolean) {
     val context = LocalContext.current
     var days by remember { mutableFloatStateOf(7f) }
     var confirm by remember { mutableStateOf(false) }
     val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
     val admin = ComponentName(context, AdminReceiver::class.java)
     val adminOn = dpm.isAdminActive(admin)
+    val n = days.roundToInt()
 
-    Panel(Modifier.padding(horizontal = 16.dp), glow = if (strict) C.Danger else C.Violet) {
+    Card(Modifier.padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(Icons.Rounded.Lock, if (strict) C.Danger else C.Accent)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text("Strict Lock", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (strict) "${fmtRemaining(Store.strictRemaining())} left" else "Make your blocks impossible to undo",
+                    color = if (strict) C.Danger else C.Muted, fontSize = 13.sp,
+                )
+            }
+            if (strict) Pill("On", C.Danger)
+        }
         if (strict) {
-            Label("Strict lock active", C.Danger)
-            Text(fmtRemaining(Store.strictRemaining()) + " left", color = C.Text, fontSize = 30.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 6.dp))
             Text(
-                "Rules cannot be removed, changed or switched off until the timer ends. " +
-                    "Uninstalling SubTube and changing the phone's clock are blocked too.",
-                color = C.Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                "Until the timer ends you can't remove, change or switch off any block, uninstall SubTube, or change the phone's clock.",
+                color = C.Muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 14.dp),
             )
         } else {
-            Label("Strict lock", C.Violet)
-            Text("Lock everything for ${days.roundToInt()} ${if (days.roundToInt() == 1) "day" else "days"}", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-            Text("While locked, no rule can be removed or loosened. Maximum $MAX_STRICT_DAYS days.", color = C.Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Duration", color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(days(n), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
             Slider(
                 value = days, onValueChange = { days = it }, valueRange = 1f..MAX_STRICT_DAYS.toFloat(), steps = MAX_STRICT_DAYS - 2,
-                colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent, inactiveTrackColor = C.Border),
+                colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent, inactiveTrackColor = C.SurfaceHigh),
             )
-            NeonButton("Activate Strict Lock", Modifier.fillMaxWidth(), danger = true) { confirm = true }
+            PrimaryButton("Start Strict Lock", Modifier.fillMaxWidth().padding(top = 4.dp)) { confirm = true }
         }
-        Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(color = C.Outline, modifier = Modifier.padding(top = 16.dp))
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Uninstall protection", color = C.Text, fontSize = 14.sp)
-                Text(if (adminOn) "On" else "Off — recommended before locking", color = if (adminOn) C.Ok else C.Dim, fontSize = 12.sp)
+                Text("Uninstall protection", color = C.Text, fontSize = 15.sp)
+                Text("Stops SubTube from being removed", color = C.Muted, fontSize = 13.sp)
             }
             Switch(checked = adminOn, onCheckedChange = { on ->
                 when {
@@ -201,25 +251,26 @@ private fun StrictPanel(strict: Boolean) {
 
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Lock for ${days.roundToInt()} days?") },
+        containerColor = C.Surface,
+        title = { Text("Lock for ${days(n)}?") },
         text = {
             Text(
-                "For ${days.roundToInt()} days you will not be able to remove or loosen any block, " +
-                    "uninstall SubTube, or change the phone's clock. There is no way to cancel this." +
-                    if (!BlockerService.isEnabled(context)) "\n\nThe blocker is still off — turn it on first or nothing will be enforced." else ""
+                "For ${days(n)} you won't be able to remove or loosen any block, uninstall SubTube, or change the phone's clock. This can't be cancelled." +
+                    if (!BlockerService.isEnabled(context)) "\n\nThe blocker is still off. Turn it on first, or nothing will be enforced." else ""
             )
         },
-        confirmButton = { TextButton(onClick = { Store.startStrict(days.roundToInt()); confirm = false }) { Text("Lock it", color = C.Danger) } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel", color = C.Dim) } },
+        confirmButton = { TextButton(onClick = { Store.startStrict(n); confirm = false }) { Text("Start lock", color = C.Danger) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel", color = C.Muted) } },
     )
 }
 
 @Composable
-private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = C.Dim, fontSize = 12.sp)
+private fun ToggleRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(icon)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = C.Muted, fontSize = 13.sp)
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
@@ -232,36 +283,30 @@ private fun TargetIcon(rule: Rule, size: Int = 40) {
         if (rule.isSite) null else runCatching { context.packageManager.getApplicationIcon(rule.target) }.getOrNull()
     }
     if (icon != null) AsyncImage(icon, null, Modifier.size(size.dp))
-    else Box(Modifier.size(size.dp).background(C.Raised, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.Language, null, tint = C.Cyan)
-    }
+    else IconTile(if (rule.isSite) Icons.Rounded.Language else Icons.Rounded.Apps, C.Muted, size)
+}
+
+private fun ruleSummary(r: Rule) = when (r.mode) {
+    Mode.BLOCK -> "Always blocked"
+    Mode.LIMIT -> "${fmtMinutes(Store.usedSeconds(r.id) / 60)} of ${fmtMinutes(r.limitMin)} used today"
+    Mode.SCHEDULE -> "Blocked ${fmtClock(r.startMin)} – ${fmtClock(r.endMin)}"
 }
 
 @Composable
 private fun RuleRow(r: Rule, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
     val blockedNow = Store.blockReason(r) != null
-    Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(C.Surface)
-            .border(1.dp, if (blockedNow) C.Danger.copy(alpha = 0.5f) else C.Border, shape).clickable(onClick = onClick).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         TargetIcon(r)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(r.label, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = when (r.mode) {
-                Mode.BLOCK -> "Always blocked"
-                Mode.LIMIT -> "${fmtMinutes(Store.usedSeconds(r.id) / 60)} of ${fmtMinutes(r.limitMin)} used today"
-                Mode.SCHEDULE -> "Blocked ${fmtClock(r.startMin)} – ${fmtClock(r.endMin)}"
-            }
-            Text(detail, color = C.Dim, fontSize = 12.sp)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(r.label, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ruleSummary(r), color = if (blockedNow && r.mode != Mode.BLOCK) C.Danger else C.Muted, fontSize = 13.sp)
             if (r.mode == Mode.LIMIT) LinearProgressIndicator(
                 progress = { (Store.usedSeconds(r.id) / (r.limitMin * 60f)).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp),
-                color = if (blockedNow) C.Danger else C.Cyan, trackColor = C.Border,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp),
+                color = if (blockedNow) C.Danger else C.Accent, trackColor = C.SurfaceHigh, drawStopIndicator = {},
             )
         }
-        Label(if (blockedNow) "Blocked" else "Open", if (blockedNow) C.Danger else C.Ok)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.Muted)
     }
 }
 
@@ -273,70 +318,77 @@ private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
     fun pickTime(current: Int, set: (Int) -> Unit) =
         TimePickerDialog(context, { _, h, m -> set(h * 60 + m) }, current / 60, current % 60, false).show()
 
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TargetIcon(rule, 32)
-                Text(rule.label, Modifier.padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        text = {
-            Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModeChip("Block", rule.mode == Mode.BLOCK, Modifier.weight(1f)) { rule = rule.copy(mode = Mode.BLOCK) }
-                    ModeChip("Daily limit", rule.mode == Mode.LIMIT, Modifier.weight(1f)) { rule = rule.copy(mode = Mode.LIMIT) }
-                    ModeChip("Schedule", rule.mode == Mode.SCHEDULE, Modifier.weight(1f)) { rule = rule.copy(mode = Mode.SCHEDULE) }
+                TargetIcon(rule, 44)
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text(rule.label, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (rule.isSite) "Website" else "App", color = C.Muted, fontSize = 13.sp)
                 }
+            }
+
+            val modes = listOf(Mode.BLOCK to "Block", Mode.LIMIT to "Daily limit", Mode.SCHEDULE to "Schedule")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 20.dp)) {
+                modes.forEachIndexed { i, (mode, label) ->
+                    SegmentedButton(
+                        selected = rule.mode == mode, onClick = { rule = rule.copy(mode = mode) },
+                        shape = SegmentedButtonDefaults.itemShape(i, modes.size), icon = {},
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = C.Accent.copy(alpha = 0.18f), activeContentColor = C.Text,
+                            inactiveContainerColor = Color.Transparent, inactiveContentColor = C.Muted,
+                            activeBorderColor = C.Outline, inactiveBorderColor = C.Outline,
+                        ),
+                    ) { Text(label, fontSize = 14.sp, maxLines = 1) }
+                }
+            }
+
+            Column(Modifier.fillMaxWidth().heightIn(min = 132.dp).padding(top = 20.dp)) {
                 when (rule.mode) {
-                    Mode.BLOCK -> Text("It will not open at all.", color = C.Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp))
+                    Mode.BLOCK -> Text("It won't open at all, at any time of day.", color = C.Muted, fontSize = 15.sp, lineHeight = 22.sp)
                     Mode.LIMIT -> {
-                        Text("${fmtMinutes(rule.limitMin)} per day", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Time allowed per day", color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            Text(fmtMinutes(rule.limitMin), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         Slider(
-                            value = rule.limitMin.toFloat(),
-                            onValueChange = { rule = rule.copy(limitMin = (it / 5).roundToInt() * 5) },
-                            valueRange = 5f..180f,
+                            value = rule.limitMin.toFloat(), onValueChange = { rule = rule.copy(limitMin = (it / 5).roundToInt() * 5) }, valueRange = 5f..180f,
+                            colors = SliderDefaults.colors(inactiveTrackColor = C.SurfaceHigh),
                         )
-                        Text("Once the time is used up it stays blocked until midnight.", color = C.Dim, fontSize = 13.sp)
+                        Text("When the time is used up it stays blocked until midnight.", color = C.Muted, fontSize = 13.sp)
                     }
                     Mode.SCHEDULE -> {
-                        Text("Blocked every day between", color = C.Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GhostButton(fmtClock(rule.startMin), Modifier.weight(1f)) { pickTime(rule.startMin) { rule = rule.copy(startMin = it) } }
-                            Text("to", color = C.Dim)
-                            GhostButton(fmtClock(rule.endMin), Modifier.weight(1f)) { pickTime(rule.endMin) { rule = rule.copy(endMin = it) } }
+                        Text("Blocked every day between", color = C.Muted, fontSize = 14.sp)
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TimeButton(fmtClock(rule.startMin), Modifier.weight(1f)) { pickTime(rule.startMin) { rule = rule.copy(startMin = it) } }
+                            Text("and", color = C.Muted, fontSize = 14.sp)
+                            TimeButton(fmtClock(rule.endMin), Modifier.weight(1f)) { pickTime(rule.endMin) { rule = rule.copy(endMin = it) } }
                         }
-                        if (rule.startMin == rule.endMin) Text("Start and end are the same, so this never blocks.", color = C.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                        if (rule.startMin == rule.endMin) Text("Start and end are the same, so this would never block.", color = C.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
+
+            PrimaryButton(if (isNew) "Add block" else "Save", Modifier.fillMaxWidth().padding(top = 12.dp)) {
                 if (!Store.saveRule(rule)) toast(context, LOCKED_MSG)
                 onClose()
-            }) { Text(if (isNew) "Add block" else "Save") }
-        },
-        dismissButton = {
-            Row {
-                if (!isNew) TextButton(onClick = {
+            }
+            if (!isNew) TextButton(
+                onClick = {
                     if (!Store.deleteRule(rule.id)) toast(context, LOCKED_MSG)
                     onClose()
-                }) { Text("Delete", color = C.Danger) }
-                TextButton(onClick = onClose) { Text("Cancel", color = C.Dim) }
-            }
-        },
-    )
+                },
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
+            ) { Text("Remove block", color = C.Danger) }
+        }
+    }
 }
 
 @Composable
-private fun ModeChip(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier.heightIn(min = 44.dp).clip(shape).background(if (selected) C.Cyan.copy(alpha = 0.15f) else Color.Transparent)
-            .border(1.dp, if (selected) C.Cyan else C.Border, shape).clickable(onClick = onClick).padding(6.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (selected) C.Cyan else C.Dim, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+private fun TimeButton(text: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp)) {
+        Text(text, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -345,18 +397,19 @@ private fun SiteDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
     val domain = BlockerService.cleanDomain(text)
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = C.Surface,
         title = { Text("Block a website") },
         text = {
             Column {
-                OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, label = { Text("e.g. reddit.com") })
+                OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("reddit.com", color = C.Muted) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                 Text(
-                    "Works in Chrome, Brave, Firefox, Edge, Samsung Internet, Opera and DuckDuckGo. All pages and subdomains of the site are covered.",
-                    color = C.Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
+                    "Covers every page of the site in Chrome, Brave, Firefox, Edge, Samsung Internet, Opera and DuckDuckGo.",
+                    color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp),
                 )
             }
         },
         confirmButton = { TextButton(enabled = domain != null, onClick = { domain?.let(onDone) }) { Text("Next") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = C.Dim) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = C.Muted) } },
     )
 }
 
@@ -381,25 +434,20 @@ private fun AppPicker(onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Block an app") },
-        text = {
-            Column {
-                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, label = { Text("Search apps") }, modifier = Modifier.fillMaxWidth())
-                val list = apps
-                if (list == null) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                else LazyColumn(Modifier.heightIn(max = 380.dp).padding(top = 8.dp)) {
-                    items(list.filter { it.label.contains(query.trim(), ignoreCase = true) }, key = { it.pkg }) { app ->
-                        Row(Modifier.fillMaxWidth().clickable { onPick(app.pkg, app.label) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(app.icon, null, Modifier.size(36.dp))
-                            Text(app.label, color = C.Text, fontSize = 15.sp, modifier = Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Text("Choose an app", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            SearchField(query, { query = it }, "Search apps", Modifier.padding(top = 14.dp, bottom = 8.dp))
+            val list = apps
+            if (list == null) Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            else LazyColumn(Modifier.fillMaxWidth().heightIn(min = 240.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(list.filter { it.label.contains(query.trim(), ignoreCase = true) }, key = { it.pkg }) { app ->
+                    Row(Modifier.fillMaxWidth().clickable { onPick(app.pkg, app.label) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(app.icon, null, Modifier.size(40.dp))
+                        Text(app.label, color = C.Text, fontSize = 16.sp, modifier = Modifier.padding(start = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = C.Dim) } },
-    )
+        }
+    }
 }
