@@ -32,7 +32,8 @@ object Blocker {
         val verdict = when {
             s.blockShorts && hostMatches(host, "youtube.com") && path.startsWith("/shorts") -> SHORTS.copy(kind = Kind.SITE)
             s.blockReels && hostMatches(host, "instagram.com") && path.startsWith("/reel") -> REELS.copy(kind = Kind.SITE)
-            s.blockAdult && isAdultHost(host) -> Verdict("This website", "Adult websites are switched off in SubTube.", Kind.SITE)
+            s.blockAdult && isAdultHost(host) -> Verdict("This website", ADULT_REASON, Kind.SITE)
+            s.blockAdult && isSearchEngine(host) && isAdultSearch(path) -> Verdict("This search", ADULT_REASON, Kind.SITE)
             else -> null
         }
         return UrlResult(verdict, matching)
@@ -54,23 +55,62 @@ object Blocker {
     /** Turns whatever the user typed ("https://www.Reddit.com/r/x") into a bare domain. */
     fun cleanDomain(input: String): String? = splitUrl(input)?.first
 
+    private const val ADULT_REASON = "Adult content is blocked in SubTube."
+
+    /** A real address has a dotted host ending in letters; "9.30" or "v1.2" do not count. */
+    private val HOST = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}$")
+
+    fun looksLikeAddress(text: String): Boolean {
+        if (text.length !in 4..2000) return false
+        val host = splitUrl(text)?.first ?: return false
+        return HOST.matches(host)
+    }
+
+    // Matched anywhere inside the host name, so "bestpornvideos.xyz" and mirror domains are caught too.
     private val ADULT_WORDS = listOf(
-        "porn", "xxx", "hentai", "xvideos", "xnxx", "xhamster", "redtube", "youjizz", "brazzers", "onlyfans",
-        "chaturbate", "stripchat", "spankbang", "eporner", "rule34", "fapello", "erome", "nsfw", "camgirl",
-        "sexvid", "desisex", "hclips", "tube8", "youporn", "motherless", "bongacams", "livejasmin", "fansly",
-        "xmovies", "sexstories", "literotica", "nudes", "fuck", "milf", "jav",
+        "porn", "p0rn", "pr0n", "xxx", "xnxx", "xxnx", "xvideo", "xhamster", "hentai", "hanime", "nhentai",
+        "redtube", "youjizz", "brazzers", "bangbros", "naughtyamerica", "realitykings", "mofos", "playboy", "penthouse",
+        "onlyfans", "fansly", "fapello", "faphouse", "fapdu", "chaturbate", "stripchat", "bongacams", "livejasmin",
+        "myfreecams", "camsoda", "cam4", "camgirl", "camwhore", "spankbang", "eporner", "tube8", "tnaflix", "txxx",
+        "hclips", "beeg", "motherless", "rule34", "erome", "nsfw", "nude", "nudity", "boobs", "pussy", "milf", "bdsm",
+        "fetish", "erotic", "escort", "hookup", "literotica", "sexstories", "xossip", "antarvasna", "desibaba", "desi49",
+        "masa49", "kamababa", "mmsbee", "mmsdose", "aagmaal", "indianbf", "bfvideo", "bluefilm", "xmaza", "hotmoza",
+        "missav", "supjav", "jable", "thisav", "javhd", "javmost", "iporntv", "ixxx", "adultfriendfinder", "fuck", "lust",
+        "thothub", "coomer", "kemono", "imagefap", "sex", "jav",
     )
+    /** Ordinary words and places that merely contain "sex". */
+    private val SEX_SAFE = listOf("essex", "sussex", "wessex", "middlesex", "unisex", "sexton", "sextet", "sextant")
     private val ADULT_DOMAINS = listOf(
-        "sex.com", "beeg.com", "txxx.com", "tnaflix.com", "drtuber.com", "sunporno.com", "4tube.com",
-        "cam4.com", "myfreecams.com", "manyvids.com", "clips4sale.com", "f95zone.to", "e-hentai.org",
-        "imagefap.com", "thothub.to", "coomer.su", "kemono.su", "missav.com", "missav.ws", "aagmaal.com",
+        "4tube.com", "drtuber.com", "sunporno.com", "manyvids.com", "clips4sale.com", "f95zone.to", "e-hentai.org",
+        "pichunter.com", "ashemaletube.com", "cliphunter.com", "vjav.com", "upornia.com", "hqporner.com", "daftsex.com",
     )
 
     fun isAdultHost(host: String): Boolean {
         if (ADULT_DOMAINS.any { hostMatches(host, it) }) return true
-        // "jav" alone is too short to trust inside longer words (e.g. "java"); require it as a label start.
+        val labels = host.split('.')
         return ADULT_WORDS.any { w ->
-            if (w == "jav") host.split('.').any { it.startsWith("jav") && !it.startsWith("java") } else host.contains(w)
+            when (w) {
+                // Too short to trust inside longer words ("java"): require it at the start of a label.
+                "jav" -> labels.any { it.startsWith("jav") && !it.startsWith("java") }
+                "sex" -> labels.any { l -> l.contains("sex") && SEX_SAFE.none { l.contains(it) } }
+                else -> host.contains(w)
+            }
         }
+    }
+
+    private val SEARCH_HOSTS = listOf("bing.com", "duckduckgo.com", "yahoo.com", "yandex.com", "search.brave.com", "ecosia.org", "startpage.com")
+
+    private fun isSearchEngine(host: String) =
+        host.startsWith("google.") || host.contains(".google.") || SEARCH_HOSTS.any { hostMatches(host, it) }
+
+    private val ADULT_SEARCH_WORDS = setOf(
+        "sex", "sexy", "porn", "porno", "pornhub", "xxx", "nude", "nudes", "naked", "hentai", "nsfw", "boobs", "pussy",
+        "milf", "xvideos", "xnxx", "xhamster", "onlyfans", "bluefilm", "chudai", "sexvideo", "bfvideo",
+    )
+
+    /** Whether a search-results address ("/search?q=...") is looking for adult content. */
+    fun isAdultSearch(path: String): Boolean {
+        val words = path.replace("%20", " ").split(Regex("[^a-z0-9]+"))
+        return words.any { it in ADULT_SEARCH_WORDS || it.contains("porn") || it.contains("xxx") }
     }
 }

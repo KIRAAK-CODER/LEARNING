@@ -51,8 +51,85 @@ class LogicTest {
 
     @Test
     fun adultHosts() {
-        for (h in listOf("pornhub.com", "xvideos.com", "es.xhamster.com", "javhd.com", "sex.com")) assertTrue(h, Blocker.isAdultHost(h))
-        for (h in listOf("java.com", "essex.ac.uk", "youtube.com", "javascript.info", "github.com")) assertFalse(h, Blocker.isAdultHost(h))
+        for (h in listOf(
+            "pornhub.com", "xvideos.com", "es.xhamster.com", "javhd.com", "sex.com", "bestpornvideos.xyz", "xnxx.tv",
+            "desisexvideos.in", "masa49.com", "antarvasna3.com", "freenudes.net", "hqporner.com", "sexy-videos.co",
+        )) assertTrue(h, Blocker.isAdultHost(h))
+        for (h in listOf(
+            "java.com", "essex.ac.uk", "youtube.com", "javascript.info", "github.com", "sussexcricket.co.uk",
+            "middlesex.gov.uk", "google.com", "wikipedia.org", "amazon.in", "analytics.google.com",
+        )) assertFalse(h, Blocker.isAdultHost(h))
+    }
+
+    @Test
+    fun adultSearchesAreBlocked() {
+        Store.update { it.copy(blockAdult = true) }
+        val s = Store.state
+        assertEquals("This search", Blocker.forUrl("google.com/search?q=porn+videos&sca_esv=1", s).verdict?.what)
+        assertEquals("This search", Blocker.forUrl("https://www.google.co.in/search?q=sexy%20video", s).verdict?.what)
+        assertEquals("This search", Blocker.forUrl("bing.com/images/search?q=nude+pics", s).verdict?.what)
+        assertNull(Blocker.forUrl("google.com/search?q=sussex+university", s).verdict)
+        assertNull(Blocker.forUrl("google.com/search?q=java+tutorial", s).verdict)
+        assertNull("only search engines are checked this way", Blocker.forUrl("example.com/blog?q=porn", s).verdict)
+        Store.update { it.copy(blockAdult = false) }
+        assertNull(Blocker.forUrl("google.com/search?q=porn", Store.state).verdict)
+    }
+
+    @Test
+    fun whatCountsAsAnAddress() {
+        for (t in listOf("pornhub.com", "https://m.youtube.com/watch?v=1", "reddit.com/r/all", "sub.domain.co.in")) assertTrue(t, Blocker.looksLikeAddress(t))
+        for (t in listOf("9.30", "v1.2", "Search or type URL", "hello", "12.5.3", "a.b")) assertFalse(t, Blocker.looksLikeAddress(t))
+    }
+
+    private fun node(cls: String, text: String? = null, top: Int = 0, id: String? = null, vararg children: android.view.accessibility.AccessibilityNodeInfo) =
+        android.view.accessibility.AccessibilityNodeInfo.obtain().also { n ->
+            n.className = cls
+            n.text = text
+            n.viewIdResourceName = id
+            n.setBoundsInScreen(android.graphics.Rect(0, top, 300, top + 40))
+            children.forEach { org.robolectric.Shadows.shadowOf(n).addChild(it) }
+        }
+
+    @Test
+    fun addressIsFoundWithoutKnowingTheBrowser() {
+        service = org.robolectric.Robolectric.setupService(BlockerService::class.java)
+        val h = service.resources.displayMetrics.heightPixels
+        val tv = "android.widget.TextView"
+        val page = { node("android.webkit.WebView", null, h / 4, null, node(tv, "youtube.com", h / 2)) }
+
+        // In-app browser of an unknown app: a domain in the top bar, with a web page below it.
+        val inApp = node("android.widget.FrameLayout", null, 0, null, node(tv, "pornhub.com", 20), page())
+        assertEquals("pornhub.com", service.scanForAddress(inApp, isBrowser = false))
+
+        // Text inside the page is never mistaken for the address.
+        val pageOnly = node("android.widget.FrameLayout", null, 0, null, node(tv, "Reader", 20), page())
+        assertNull(service.scanForAddress(pageOnly, isBrowser = false))
+
+        // An ordinary app with a link near the top (a profile, a chat) is left alone: no web page on screen.
+        val chat = node("android.widget.FrameLayout", null, 0, null, node(tv, "youtube.com/@someone", 20))
+        assertNull(service.scanForAddress(chat, isBrowser = false))
+
+        // A browser we have no ids for, address bar at the bottom, named something url-ish.
+        val bottomBar = node("android.widget.FrameLayout", null, 0, null, page(), node("android.widget.EditText", "https://xnxx.com/a", h - 60, "com.new.browser:id/url_view"))
+        assertEquals("https://xnxx.com/a", service.scanForAddress(bottomBar, isBrowser = true))
+
+        // A link in the middle of a browser's own screen (history, bookmarks) is not the address bar.
+        val middle = node("android.widget.FrameLayout", null, 0, null, node(tv, "reddit.com", h / 2))
+        assertNull(service.scanForAddress(middle, isBrowser = true))
+    }
+
+    @Test
+    fun presetWebsiteBlocksAreAddedOnce() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("subtube", 0).edit().clear().commit()
+        Store.init(app)
+        assertTrue(Store.state.blockAdult)
+        assertEquals(PRESET_SITES, Store.state.rules.filter { it.isSite }.map { it.target })
+        assertEquals(Kind.SITE, Blocker.forUrl("m.facebook.com/home", Store.state).verdict?.kind)
+        // Removing one and restarting must not bring it back.
+        Store.deleteRule(Store.state.rules.first().id)
+        Store.init(app)
+        assertEquals(PRESET_SITES.drop(1), Store.state.rules.map { it.target })
     }
 
     @Test
@@ -279,7 +356,7 @@ class UiTest {
     private fun tapInSheet(text: String) = compose.onNodeWithText(text)
         .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
 
-    private fun scrollTo(text: String) = compose.onNode(androidx.compose.ui.test.hasScrollAction())
+    private fun scrollTo(text: String) = compose.onNode(androidx.compose.ui.test.hasTestTag("blocking-list"))
         .performScrollToNode(androidx.compose.ui.test.hasText(text))
 
     @Test

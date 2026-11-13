@@ -11,7 +11,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +32,10 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,5 +176,43 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
         Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
         Text(body, color = C.Muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
         action()
+    }
+}
+
+/**
+ * A horizontal dial: drag or flick the strip and the value under the centre marker is the choice.
+ * [onChange] fires as each value settles under the marker.
+ */
+@Composable
+fun Dial(values: List<Int>, value: Int, modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
+    val itemWidth = 56.dp
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = values.indexOf(value).coerceAtLeast(0))
+    // With side padding of half the strip, item N sits under the marker when it is the first visible one.
+    val centred by remember {
+        derivedStateOf {
+            val first = state.firstVisibleItemIndex
+            val width = state.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 1
+            (if (state.firstVisibleItemScrollOffset > width / 2) first + 1 else first).coerceIn(0, values.lastIndex)
+        }
+    }
+    LaunchedEffect(centred) { if (values[centred] != value) onChange(values[centred]) }
+
+    BoxWithConstraints(modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
+        val side = (maxWidth - itemWidth) / 2
+        Box(Modifier.size(itemWidth, 52.dp).clip(RoundedCornerShape(16.dp)).background(C.Accent.copy(alpha = 0.18f)).border(1.dp, C.Accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp)))
+        LazyRow(
+            state = state, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = side),
+            flingBehavior = rememberSnapFlingBehavior(state), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            itemsIndexed(values) { i, v ->
+                val distance = kotlin.math.abs(i - centred)
+                Box(Modifier.width(itemWidth).height(64.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        v.toString(), color = if (distance == 0) C.Text else C.Muted.copy(alpha = (1f - distance * 0.22f).coerceAtLeast(0.25f)),
+                        fontSize = if (distance == 0) 24.sp else 18.sp, fontWeight = if (distance == 0) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
     }
 }

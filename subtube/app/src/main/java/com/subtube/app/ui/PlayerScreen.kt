@@ -3,6 +3,10 @@ package com.subtube.app.ui
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -99,6 +103,14 @@ fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
         }
     }
 
+    // The embedded player has links (logo, title, "Watch on YouTube") that would open YouTube itself.
+    // Refuse every navigation a tap starts, so the video stays here.
+    remember(playerView) {
+        playerView.findWebView()?.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame || request.hasGesture()
+        }
+    }
+
     DisposableEffect(Unit) {
         lifecycle.addObserver(playerView)
         onDispose {
@@ -144,4 +156,10 @@ fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
             key(view) { AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().background(Color.Black)) }
         }
     }
+}
+
+private fun View.findWebView(): WebView? = when (this) {
+    is WebView -> this
+    is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).findWebView() }
+    else -> null
 }

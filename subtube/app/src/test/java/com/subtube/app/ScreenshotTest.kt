@@ -82,7 +82,7 @@ class ScreenshotTest {
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Blocking").performClick()
         shot("2-blocking-top")
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Snapchat"))
+        compose.onNode(androidx.compose.ui.test.hasTestTag("blocking-list")).performScrollToNode(hasText("Snapchat"))
         shot("3-blocking-rules")
     }
 }

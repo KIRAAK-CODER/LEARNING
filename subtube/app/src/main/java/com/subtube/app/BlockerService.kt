@@ -5,6 +5,7 @@ import android.app.admin.DeviceAdminReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
@@ -32,6 +33,12 @@ class BlockerService : AccessibilityService() {
     private var activeSiteRules: List<Rule> = emptyList()
     private var otherBrowsers: Set<String> = emptySet()
     private var testUntil = 0L
+    /** Until this time a cover put up by an "app is opening" event is not taken down again. */
+    private var holdUntil = 0L
+    private var launchers: Set<String> = emptySet()
+    private var scanPkg = ""
+    private var scanAt = 0L
+    private var scanResult: String? = null
     private var ticks = 0
 
     private val tick = object : Runnable {
@@ -61,6 +68,9 @@ class BlockerService : AccessibilityService() {
             packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")), 0)
                 .map { it.activityInfo.packageName }.toSet() - BROWSER_URL_IDS.keys - packageName
         }.getOrDefault(emptySet())
+        launchers = runCatching {
+            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0).map { it.activityInfo.packageName }.toSet()
+        }.getOrDefault(emptySet())
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, 1000)
     }
@@ -76,7 +86,21 @@ class BlockerService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = safeCheck()
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // A blocked app is opening. The window list can lag behind this event by up to a second,
+            // so cover it now instead of letting it show in the meantime.
+            val pkg = event.packageName?.toString()
+            val verdict = if (pkg != null && pkg != packageName) runCatching { Blocker.forApp(pkg, Store.state) }.getOrNull() else null
+            if (verdict != null) {
+                holdUntil = SystemClock.elapsedRealtime() + 700
+                apply(verdict)
+            }
+            handler.postDelayed(::safeCheck, 200)
+            handler.postDelayed(::safeCheck, 750)
+        }
+        safeCheck()
+    }
 
     /** A bug here must never take the whole blocker down with it. */
     private fun safeCheck() {
@@ -106,7 +130,9 @@ class BlockerService : AccessibilityService() {
             activeSiteRules = emptyList()
             Store.flushUsage()
         }
-        apply(decide(pkg, root))
+        val verdict = decide(pkg, root)
+        if (verdict == null && SystemClock.elapsedRealtime() < holdUntil) return
+        apply(verdict)
     }
 
     private fun decide(pkg: String, root: AccessibilityNodeInfo): Verdict? {
@@ -119,7 +145,10 @@ class BlockerService : AccessibilityService() {
         if (s.blockShorts && pkg == Blocker.YOUTUBE && anyVisible(root, pkg, SHORTS_IDS)) return Blocker.SHORTS
         if (s.blockReels && pkg == Blocker.INSTAGRAM && anyVisible(root, pkg, REELS_IDS)) return Blocker.REELS
 
-        val url = addressBarText(pkg, root) ?: return null
+        lastApp = pkg
+        val url = addressBarText(pkg, root)
+        lastAddress = url
+        if (url == null) return null
         val result = Blocker.forUrl(url, s)
         activeSiteRules = result.rules
         return result.verdict
@@ -143,6 +172,7 @@ class BlockerService : AccessibilityService() {
                 // Step back off the page. If the page before it is blocked too, leave the app.
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 handler.postDelayed({
+                    scanAt = 0
                     safeCheck()
                     if (overlay.current?.kind == v.kind) performGlobalAction(GLOBAL_ACTION_HOME)
                 }, 900)
@@ -152,7 +182,8 @@ class BlockerService : AccessibilityService() {
                 overlay.hide()
             }
         }
-        handler.postDelayed(::safeCheck, 350)
+        holdUntil = 0
+        handler.postDelayed({ scanAt = 0; safeCheck() }, 350)
     }
 
     /** Shows the cover for a few seconds so the user can see that blocking works on their phone. */
@@ -176,16 +207,68 @@ class BlockerService : AccessibilityService() {
             runCatching { root.findAccessibilityNodeInfosByViewId("$pkg:id/$id") }.getOrNull()?.any { it.isVisibleToUser } == true
         }
 
-    /** The text in the browser's address bar, or null if this app is not a browser showing a page. */
+    /**
+     * The address of the page on screen, or null if there is none. Known browsers are read by their
+     * address-bar id; everything else (the Google app, in-app browsers, browsers we have never
+     * heard of) falls back to [scanForAddress].
+     */
     private fun addressBarText(pkg: String, root: AccessibilityNodeInfo): String? {
-        val ids = BROWSER_URL_IDS[pkg]
-            ?: if (pkg in otherBrowsers) GENERIC_URL_IDS.map { "$pkg:id/$it" } else return null
-        val bar = ids.firstNotNullOfOrNull { id ->
-            runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()?.firstOrNull()
-        } ?: return null
-        // While the user is typing, the bar holds a half-written address, not the open page.
-        if (bar.isFocused) return null
-        return bar.text?.toString()
+        val known = BROWSER_URL_IDS[pkg]
+        val bar = known?.firstNotNullOfOrNull { id -> runCatching { root.findAccessibilityNodeInfosByViewId(id) }.getOrNull()?.firstOrNull() }
+        if (bar != null) {
+            // While the user is typing, the bar holds a half-written address, not the open page.
+            if (bar.isFocused) return null
+            bar.text?.toString()?.takeIf(Blocker::looksLikeAddress)?.let { return it }
+        }
+        if (pkg in launchers || pkg == "com.android.systemui") return null
+        val isBrowser = known != null || pkg in otherBrowsers
+        // Walking the screen costs more than an id lookup, so do it at most a couple of times a second.
+        val now = SystemClock.elapsedRealtime()
+        if (pkg == scanPkg && now - scanAt < (if (isBrowser) 500 else 1200)) return scanResult
+        scanPkg = pkg
+        scanAt = now
+        scanResult = runCatching { scanForAddress(root, isBrowser) }.getOrNull()
+        return scanResult
+    }
+
+    /**
+     * Looks for the address bar by shape rather than by name: a short piece of text that reads like
+     * a web address, sitting in the top (or, in browsers, bottom) bar and outside the page itself.
+     * Apps that are not browsers only count when a web page is actually being shown.
+     */
+    internal fun scanForAddress(root: AccessibilityNodeInfo, isBrowser: Boolean): String? {
+        val screenH = resources.displayMetrics.heightPixels
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        val rect = Rect()
+        var visited = 0
+        var sawWebPage = false
+        var best: String? = null
+        var bestScore = 0
+        while (queue.isNotEmpty() && visited < 260) {
+            val n = queue.removeFirst()
+            visited++
+            val cls = n.className?.toString().orEmpty()
+            if (cls.contains("WebView")) {
+                // The page's own text is not the address bar; never look inside it.
+                sawWebPage = true
+                continue
+            }
+            val text = n.text?.toString()
+            if (text != null && !(n.isFocused && n.isEditable) && Blocker.looksLikeAddress(text)) {
+                n.getBoundsInScreen(rect)
+                val id = n.viewIdResourceName.orEmpty().lowercase()
+                val named = ADDRESS_HINTS.any { id.contains(it) }
+                val inBar = rect.top < screenH * 0.22f || (isBrowser && rect.bottom > screenH * 0.86f)
+                val score = (if (named) 2 else 0) + (if (inBar) 1 else 0) + (if (cls.contains("EditText")) 1 else 0)
+                if ((named || inBar) && score > bestScore) {
+                    best = text
+                    bestScore = score
+                }
+            }
+            for (i in 0 until n.childCount) runCatching { n.getChild(i) }.getOrNull()?.let(queue::add)
+        }
+        return if (isBrowser || sawWebPage) best else null
     }
 
     /**
@@ -206,6 +289,14 @@ class BlockerService : AccessibilityService() {
         var running = false
             private set
         var instance: BlockerService? = null
+            private set
+
+        /** For the troubleshooting card: the last app looked at, and the address read from it (if any). */
+        @Volatile
+        var lastApp = ""
+            private set
+        @Volatile
+        var lastAddress: String? = null
             private set
 
         // View ids of the full-screen Shorts / Reels players, as used by current open-source blockers.
@@ -230,11 +321,8 @@ class BlockerService : AccessibilityService() {
             put("com.UCMobile.intl", listOf("com.UCMobile.intl:id/url"))
         }
 
-        /** Tried, in order, on any other installed browser. */
-        private val GENERIC_URL_IDS = listOf(
-            "url_bar", "url_field", "location_bar_edit_text", "omnibarTextInput", "mozac_browser_toolbar_url_view",
-            "address_bar", "addressbar_url", "url", "search_hint",
-        )
+        /** Words that show up in the view id of an address bar, whatever the browser. */
+        private val ADDRESS_HINTS = listOf("url", "address", "omnibox", "omnibar", "location_bar", "browser_title", "browser_text", "toolbar_title")
 
         private val TAMPER_WORDS = listOf(
             "uninstall", "force stop", "deactivate", "use subtube", "clear storage", "clear data",

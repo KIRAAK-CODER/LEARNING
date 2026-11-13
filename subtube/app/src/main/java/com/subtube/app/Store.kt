@@ -19,6 +19,7 @@ import java.util.UUID
 const val DAY_MS = 24L * 60 * 60 * 1000
 const val MAX_STRICT_DAYS = 30
 const val CHANNEL_LOCK_DAYS = 30
+val PRESET_SITES = listOf("youtube.com", "instagram.com", "facebook.com")
 /** Once you start editing the channel list, it locks itself after this long. */
 const val EDIT_WINDOW_MS = DAY_MS
 
@@ -140,7 +141,18 @@ object Store {
         TrustedClock.init(context)
         prefs = context.getSharedPreferences("subtube", Context.MODE_PRIVATE)
         prefs.getString("state", null)?.let { runCatching { state = decode(JSONObject(it)) } }
+        addPresetsOnce()
         loadUsage()
+    }
+
+    /** The website blocks every install starts with. Added once; after that they are ordinary rules. */
+    private fun addPresetsOnce() {
+        if (prefs.getBoolean("presets_v1", false)) return
+        update { s ->
+            val missing = PRESET_SITES.filter { d -> s.rules.none { it.isSite && it.target == d } }
+            s.copy(blockAdult = true, rules = s.rules + missing.map { Rule(isSite = true, target = it, label = it) })
+        }
+        prefs.edit().putBoolean("presets_v1", true).apply()
     }
 
     @Synchronized

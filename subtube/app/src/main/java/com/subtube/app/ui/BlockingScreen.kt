@@ -49,8 +49,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,7 +105,7 @@ fun BlockingScreen() {
     var pickingApp by remember { mutableStateOf(false) }
     var addingSite by remember { mutableStateOf(false) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().testTag("blocking-list"), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             ScreenTitle("Blocking") {
                 Box(Modifier.padding(end = 12.dp)) {
@@ -139,28 +138,39 @@ fun BlockingScreen() {
                 ToggleRow(Icons.Rounded.VideoLibrary, "Instagram Reels", "App and browser", state.blockReels) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockReels = v) }) toast(context, LOCKED_MSG)
                 }
-                HorizontalDivider(color = C.Outline)
-                ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "In your browser", state.blockAdult) { on ->
-                    if (!Store.setToggle(on) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
-                }
             }
         }
 
-        item { SectionTitle("Apps and websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
-        if (state.rules.isNotEmpty()) item {
+        val sites = state.rules.filter { it.isSite }
+        val apps = state.rules.filter { !it.isSite }
+        fun open(r: Rule) = if (strict) toast(context, LOCKED_MSG) else editing = r
+
+        item { SectionTitle("Websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
+        item {
             Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                state.rules.forEachIndexed { i, r ->
-                    if (i > 0) HorizontalDivider(color = C.Outline)
-                    RuleRow(r) { if (strict) toast(context, LOCKED_MSG) else editing = r }
+                ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "Sites and searches, any browser", state.blockAdult) { on ->
+                    if (!Store.setToggle(on) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
+                }
+                sites.forEach { r ->
+                    HorizontalDivider(color = C.Outline)
+                    RuleRow(r) { open(r) }
                 }
             }
         }
-        item {
-            Row(Modifier.padding(horizontal = 16.dp).padding(top = if (state.rules.isEmpty()) 0.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TonalButton("Add app", Modifier.weight(1f), Icons.Rounded.Add) { pickingApp = true }
-                TonalButton("Add website", Modifier.weight(1f), Icons.Rounded.Add) { addingSite = true }
+        item { TonalButton("Add website", Modifier.padding(horizontal = 16.dp).padding(top = 12.dp).fillMaxWidth(), Icons.Rounded.Add) { addingSite = true } }
+
+        item { SectionTitle("Apps", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
+        if (apps.isNotEmpty()) item {
+            Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                apps.forEachIndexed { i, r ->
+                    if (i > 0) HorizontalDivider(color = C.Outline)
+                    RuleRow(r) { open(r) }
+                }
             }
         }
+        item { TonalButton("Add app", Modifier.padding(horizontal = 16.dp).padding(top = if (apps.isEmpty()) 0.dp else 12.dp).fillMaxWidth(), Icons.Rounded.Add) { pickingApp = true } }
+
+        if (serviceOn) item { TroubleshootCard() }
     }
 
     if (pickingApp) AppPicker(
@@ -213,6 +223,24 @@ private fun ActiveCard(count: Int) {
                 }) { Text("Allow") }
             }
         }
+    }
+}
+
+/** What the blocker last saw. When something is not blocked, this shows which half is failing. */
+@Composable
+private fun TroubleshootCard() {
+    val context = LocalContext.current
+    val pkg = BlockerService.lastApp
+    val appName = remember(pkg) {
+        runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
+    }
+    SectionTitle("Troubleshooting", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp))
+    Card(Modifier.padding(horizontal = 16.dp)) {
+        Text("If a website isn't blocked, open it, come straight back here and check these two lines.", color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        Text("Last app checked", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
+        Text(if (pkg.isEmpty()) "None yet" else listOfNotNull(appName, pkg).joinToString(" · "), color = C.Text, fontSize = 14.sp)
+        Text("Address read from it", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+        Text(BlockerService.lastAddress?.take(80) ?: "None — no address bar was found", color = C.Text, fontSize = 14.sp)
     }
 }
 
@@ -288,14 +316,8 @@ private fun StrictCard(strict: Boolean) {
                 color = C.Muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 14.dp),
             )
         } else {
-            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Duration", color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Text(days(n), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Slider(
-                value = days, onValueChange = { days = it }, valueRange = 1f..MAX_STRICT_DAYS.toFloat(), steps = MAX_STRICT_DAYS - 2,
-                colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent, inactiveTrackColor = C.SurfaceHigh),
-            )
+            Text(days(n), color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally))
+            Dial((1..MAX_STRICT_DAYS).toList(), n, Modifier.padding(top = 8.dp, bottom = 12.dp)) { days = it.toFloat() }
             PrimaryButton("Start Strict Lock", Modifier.fillMaxWidth().padding(top = 4.dp)) { confirm = true }
         }
         HorizontalDivider(color = C.Outline, modifier = Modifier.padding(top = 16.dp))
@@ -420,10 +442,7 @@ private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
                             Text("Time allowed per day", color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
                             Text(fmtMinutes(rule.limitMin), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Slider(
-                            value = rule.limitMin.toFloat(), onValueChange = { rule = rule.copy(limitMin = (it / 5).roundToInt() * 5) }, valueRange = 5f..180f,
-                            colors = SliderDefaults.colors(inactiveTrackColor = C.SurfaceHigh),
-                        )
+                        Dial((5..180 step 5).toList(), rule.limitMin, Modifier.padding(vertical = 10.dp)) { rule = rule.copy(limitMin = it) }
                         Text("When the time is used up it stays blocked until midnight.", color = C.Muted, fontSize = 13.sp)
                     }
                     Mode.SCHEDULE -> {
