@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +79,7 @@ import com.subtube.app.Blocker
 import com.subtube.app.BlockerService
 import com.subtube.app.MAX_STRICT_DAYS
 import com.subtube.app.Mode
+import com.subtube.app.PRESET_SITES
 import com.subtube.app.Rule
 import com.subtube.app.Store
 import com.subtube.app.fmtClock
@@ -146,18 +150,20 @@ fun BlockingScreen() {
         fun open(r: Rule) = if (strict) toast(context, LOCKED_MSG) else editing = r
 
         item { SectionTitle("Websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
-        item {
+        if (state.blockAdult || sites.isNotEmpty()) item {
             Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "Sites and searches, any browser", state.blockAdult) { on ->
-                    if (!Store.setToggle(on) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
+                if (state.blockAdult) ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "Sites and searches, any browser", true) {
+                    if (!Store.setToggle(false) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
                 }
-                sites.forEach { r ->
-                    HorizontalDivider(color = C.Outline)
+                sites.forEachIndexed { i, r ->
+                    if (i > 0 || state.blockAdult) HorizontalDivider(color = C.Outline)
                     RuleRow(r) { open(r) }
                 }
             }
         }
-        item { TonalButton("Add website", Modifier.padding(horizontal = 16.dp).padding(top = 12.dp).fillMaxWidth(), Icons.Rounded.Add) { addingSite = true } }
+        item {
+            TonalButton("Add website", Modifier.padding(horizontal = 16.dp).padding(top = if (state.blockAdult || sites.isNotEmpty()) 12.dp else 0.dp).fillMaxWidth(), Icons.Rounded.Add) { addingSite = true }
+        }
 
         item { SectionTitle("Apps", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
         if (apps.isNotEmpty()) item {
@@ -177,7 +183,7 @@ fun BlockingScreen() {
         onDismiss = { pickingApp = false },
         onPick = { pkg, label -> pickingApp = false; editing = Rule(isSite = false, target = pkg, label = label) },
     )
-    if (addingSite) SiteDialog(
+    if (addingSite) SiteSheet(
         onDismiss = { addingSite = false },
         onDone = { domain -> addingSite = false; editing = Rule(isSite = true, target = domain, label = domain) },
     )
@@ -480,25 +486,40 @@ private fun TimeButton(text: String, modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SiteDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
+private fun SiteSheet(onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val state = Store.state
     var text by remember { mutableStateOf("") }
     val domain = Blocker.cleanDomain(text)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = C.Surface,
-        title = { Text("Block a website") },
-        text = {
-            Column {
-                OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("reddit.com", color = C.Muted) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                Text(
-                    "Covers every page of the site in Chrome, Brave, Firefox, Edge, Samsung Internet, Opera and DuckDuckGo.",
-                    color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp),
-                )
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
+            Text("Block a website", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
+            Text("Quick add", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuickSite(Icons.Rounded.NoAdultContent, "Adult websites", "Adult sites and searches", added = state.blockAdult) {
+                    Store.setToggle(true) { s, v -> s.copy(blockAdult = v) }
+                }
+                for (site in PRESET_SITES) QuickSite(Icons.Rounded.Language, site, "Every page of the site", added = state.rules.any { it.isSite && it.target == site }) { onDone(site) }
             }
-        },
-        confirmButton = { TextButton(enabled = domain != null, onClick = { domain?.let(onDone) }) { Text("Next") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = C.Muted) } },
-    )
+            Text("Or type any website", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+            OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("reddit.com", color = C.Muted) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            PrimaryButton("Next", Modifier.fillMaxWidth().padding(top = 14.dp), enabled = domain != null) { domain?.let(onDone) }
+        }
+    }
+}
+
+@Composable
+private fun QuickSite(icon: ImageVector, title: String, subtitle: String, added: Boolean, onAdd: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Glass).clickable(enabled = !added, role = Role.Button, onClick = onAdd).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(icon, if (added) C.Muted else C.Accent, 38)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = C.Muted, fontSize = 13.sp)
+        }
+        Text(if (added) "Added" else "Add", color = if (added) C.Muted else C.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 private class InstalledApp(val pkg: String, val label: String, val icon: android.graphics.drawable.Drawable?)
@@ -524,7 +545,7 @@ private fun AppPicker(onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Text("Choose an app", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("Choose an app", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
             SearchField(query, { query = it }, "Search apps", Modifier.padding(top = 14.dp, bottom = 8.dp))
             val list = apps
             if (list == null) Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

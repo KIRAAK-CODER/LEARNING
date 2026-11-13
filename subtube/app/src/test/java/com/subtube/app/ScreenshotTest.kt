@@ -52,6 +52,14 @@ class ScreenshotTest {
 
     @Test
     fun screens() {
+        val today = java.time.LocalDate.now()
+        val week = Habits.weekOf(today)
+        val start = today.minusDays(40).toEpochDay()
+        val habits = listOf(
+            Habit("h1", "Read", "20 pages", (1..7).toSet(), start),
+            Habit("h2", "Gym", "45 min", setOf(1, 3, 5), start),
+            Habit("h3", "Revise maths", "1 chapter", (1..6).toSet(), start),
+        )
         Store.update {
             AppState(
                 channels = listOf(Channel("UC1", "Venom's Tech", "", "@VenomsTech"), Channel("UC2", "Marques Brownlee", "", "@mkbhd")),
@@ -71,6 +79,14 @@ class ScreenshotTest {
                     Rule(isSite = false, target = "com.snapchat.android", label = "Snapchat", mode = Mode.SCHEDULE),
                 ),
                 blockShorts = true, blockAdult = true,
+                habitPlan = HabitPlan.CUSTOM, habits = habits,
+                habitDone = buildSet {
+                    for (d in week) if (!d.isAfter(today)) {
+                        if (d.dayOfMonth % 4 != 0) add(Habits.key("h1", d))
+                        if (d.dayOfWeek.value in setOf(1, 3) ) add(Habits.key("h2", d))
+                        if (d.dayOfMonth % 2 == 0) add(Habits.key("h3", d))
+                    }
+                },
             )
         }
         Store.addUsage(Store.state.rules[0].id, 12 * 60)
@@ -84,5 +100,9 @@ class ScreenshotTest {
         shot("2-blocking-top")
         compose.onNode(androidx.compose.ui.test.hasTestTag("blocking-list")).performScrollToNode(hasText("Snapchat"))
         shot("3-blocking-rules")
+        compose.onNodeWithText("Habits").performClick()
+        shot("7-habits")
+        compose.onNode(androidx.compose.ui.test.hasTestTag("habits-list")).performScrollToNode(hasText("By task"))
+        shot("8-habit-stats")
     }
 }

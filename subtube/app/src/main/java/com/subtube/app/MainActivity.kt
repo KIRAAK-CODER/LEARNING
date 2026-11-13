@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.Icon
@@ -49,6 +51,7 @@ import com.subtube.app.ui.glassBorder
 import com.subtube.app.ui.BlockingScreen
 import com.subtube.app.ui.C
 import com.subtube.app.ui.ChannelsScreen
+import com.subtube.app.ui.HabitsScreen
 import com.subtube.app.ui.PlayerScreen
 import com.subtube.app.ui.SubTubeScreen
 import com.subtube.app.ui.SubTubeTheme
@@ -107,16 +110,20 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
             managing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ChannelsScreen { managing = false } }
             else -> Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Box(Modifier.weight(1f)) {
-                    if (tab == 0) SubTubeScreen(onPlay = { v, short -> playingShort = short; playing = v }, onManage = { managing = true })
-                    else BlockingScreen()
+                    when (tab) {
+                        0 -> SubTubeScreen(onPlay = { v, short -> playingShort = short; playing = v }, onManage = { managing = true })
+                        1 -> BlockingScreen()
+                        else -> HabitsScreen()
+                    }
                 }
                 val shape = RoundedCornerShape(30.dp)
                 Row(
-                    Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp).fillMaxWidth().height(60.dp)
-                        .clip(shape).background(Color(0xF017171F)).border(1.dp, glassBorder, shape).padding(6.dp),
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp).fillMaxWidth().height(60.dp)
+                        .clip(shape).background(Color(0xF20F0E0C)).border(1.dp, glassBorder, shape).padding(6.dp),
                 ) {
                     NavItem("Videos", if (tab == 0) Icons.Rounded.SmartDisplay else Icons.Outlined.SmartDisplay, tab == 0, Modifier.weight(1f)) { setTab(0) }
                     NavItem("Blocking", if (tab == 1) Icons.Rounded.Shield else Icons.Outlined.Shield, tab == 1, Modifier.weight(1f)) { setTab(1) }
+                    NavItem("Habits", if (tab == 2) Icons.Rounded.TaskAlt else Icons.Outlined.TaskAlt, tab == 2, Modifier.weight(1f)) { setTab(2) }
                 }
             }
         }
@@ -127,11 +134,11 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
 private fun NavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val color = if (selected) C.Text else C.Muted
     Row(
-        modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(if (selected) C.Accent.copy(alpha = 0.2f) else Color.Transparent)
+        modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(if (selected) C.Accent.copy(alpha = 0.14f) else Color.Transparent)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = if (selected) C.Accent else C.Muted, modifier = Modifier.size(22.dp))
-        Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 8.dp))
+        Icon(icon, null, tint = if (selected) C.Accent else C.Muted, modifier = Modifier.size(20.dp))
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp), maxLines = 1)
     }
 }

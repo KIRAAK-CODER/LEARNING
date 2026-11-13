@@ -219,7 +219,7 @@ private fun ChannelChip(name: String, channel: Channel?, selected: Boolean, onCl
         leadingIcon = channel?.let { { Avatar(it.avatar, it.name, 22) } },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = C.Glass, labelColor = C.Text,
-            selectedContainerColor = C.Text, selectedLabelColor = C.Bg,
+            selectedContainerColor = C.Accent, selectedLabelColor = C.OnAccent,
         ),
         border = null,
     )
@@ -258,7 +258,7 @@ private fun Badge(text: String, modifier: Modifier) {
 fun TopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = C.Text) }
-        Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+        Text(title, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display, modifier = Modifier.padding(start = 4.dp))
     }
 }
 

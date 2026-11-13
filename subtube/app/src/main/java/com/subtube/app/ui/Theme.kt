@@ -3,6 +3,7 @@ package com.subtube.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -45,27 +45,33 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** One neutral dark palette with a single accent. */
+/** Black and champagne gold: one warm accent on near-black, hairline borders, serif headings. */
 object C {
-    val Bg = Color(0xFF0B0B0E)
+    val Bg = Color(0xFF070707)
     /** Solid surface for sheets and dialogs, which sit above everything. */
-    val Surface = Color(0xFF17171F)
-    val SurfaceHigh = Color(0xFF23232D)
-    /** Frosted panel: a faint white wash that lets the background glow through. */
-    val Glass = Color(0x12FFFFFF)
-    val GlassStrong = Color(0x1FFFFFFF)
-    val Outline = Color(0x1FFFFFFF)
-    val Text = Color(0xFFF4F4F6)
-    val Muted = Color(0xFF9D9DAA)
-    val Accent = Color(0xFF8FA6FF)
-    val OnAccent = Color(0xFF0A1030)
-    val Danger = Color(0xFFFF6B6B)
-    val Ok = Color(0xFF4CC38A)
+    val Surface = Color(0xFF131211)
+    val SurfaceHigh = Color(0xFF1E1C19)
+    /** Panel: a faint warm wash over the black. */
+    val Glass = Color(0x0FFFF6E0)
+    val GlassStrong = Color(0x1CFFF6E0)
+    val Outline = Color(0x1FFFF6E0)
+    val Text = Color(0xFFF6F1E7)
+    val Muted = Color(0xFF9C968B)
+    val Accent = Color(0xFFDDBD72)
+    val AccentDeep = Color(0xFFB8913F)
+    val OnAccent = Color(0xFF1A1305)
+    val Danger = Color(0xFFE8695D)
+    val Ok = Color(0xFF86C7A0)
 }
+
+val goldFill = Brush.horizontalGradient(listOf(Color(0xFFEFD794), Color(0xFFC9A24B)))
+val Display = FontFamily.Serif
 
 /** Bumped every few seconds (and on resume) so countdowns and permission states redraw. */
 val ticker = mutableLongStateOf(0L)
@@ -75,12 +81,12 @@ fun SubTubeTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = C.Accent, onPrimary = C.OnAccent,
-            primaryContainer = Color(0xFF232B52), onPrimaryContainer = Color(0xFFDCE3FF),
+            primaryContainer = Color(0xFF2B2310), onPrimaryContainer = Color(0xFFF3E3B5),
             secondary = C.Accent, onSecondary = C.OnAccent,
-            secondaryContainer = Color(0xFF232B52), onSecondaryContainer = Color(0xFFDCE3FF),
+            secondaryContainer = Color(0xFF2B2310), onSecondaryContainer = Color(0xFFF3E3B5),
             background = C.Bg, onBackground = C.Text, surface = C.Bg, onSurface = C.Text,
             surfaceVariant = C.SurfaceHigh, onSurfaceVariant = C.Muted,
-            outline = Color(0xFF4A4A57), outlineVariant = C.Outline,
+            outline = Color(0xFF57514A), outlineVariant = C.Outline,
             error = C.Danger, onError = Color(0xFF3A0A0A),
             surfaceContainerLowest = C.Bg, surfaceContainerLow = C.Surface, surfaceContainer = C.Surface,
             surfaceContainerHigh = C.SurfaceHigh, surfaceContainerHighest = C.SurfaceHigh,
@@ -93,9 +99,9 @@ fun SubTubeTheme(content: @Composable () -> Unit) {
     )
 }
 
-val glassBorder = Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0DFFFFFF)))
+val glassBorder = Brush.verticalGradient(listOf(Color(0x47DDBD72), Color(0x12FFF6E0)))
 
-/** Dark backdrop with three soft colour glows; the glass panels pick these up. */
+/** Black backdrop with a soft gold glow from the top, like light falling on dark lacquer. */
 @Composable
 fun AppBackground(content: @Composable BoxScope.() -> Unit) {
     Box(
@@ -104,9 +110,8 @@ fun AppBackground(content: @Composable BoxScope.() -> Unit) {
                 val c = Offset(size.width * x, size.height * y)
                 drawCircle(Brush.radialGradient(listOf(color, Color.Transparent), c, size.width * r), size.width * r, c)
             }
-            glow(Color(0x665B6CFF), 0.05f, 0.02f, 0.95f)
-            glow(Color(0x332DD4BF), 1.05f, 0.42f, 0.75f)
-            glow(Color(0x3DA855F7), 0.15f, 1.0f, 0.85f)
+            glow(Color(0x2EDDBD72), 0.5f, -0.05f, 1.05f)
+            glow(Color(0x14DDBD72), 1.0f, 1.0f, 0.8f)
         },
         content = content,
     )
@@ -120,23 +125,29 @@ fun Card(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(1
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier, color = C.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    Text(text.uppercase(), modifier = modifier, color = C.Accent.copy(alpha = 0.75f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp)
 }
 
 @Composable
 fun ScreenTitle(title: String, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, Modifier.weight(1f), color = C.Text, fontSize = 30.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
         actions()
     }
 }
 
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-    Button(
-        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp),
-        colors = if (danger) ButtonDefaults.buttonColors(containerColor = C.Danger, contentColor = Color(0xFF2B0606)) else ButtonDefaults.buttonColors(),
-    ) { Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+    val shape = RoundedCornerShape(14.dp)
+    val fill = when {
+        !enabled -> Brush.horizontalGradient(listOf(C.SurfaceHigh, C.SurfaceHigh))
+        danger -> Brush.horizontalGradient(listOf(Color(0xFFF08A7E), C.Danger))
+        else -> goldFill
+    }
+    Box(
+        modifier.heightIn(min = 52.dp).clip(shape).background(fill).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = if (enabled) C.OnAccent else C.Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp) }
 }
 
 @Composable
@@ -173,7 +184,7 @@ fun Pill(text: String, color: Color) {
 fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconTile(icon, size = 64)
-        Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
+        Text(title, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display, modifier = Modifier.padding(top = 20.dp))
         Text(body, color = C.Muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
         action()
     }
@@ -199,7 +210,7 @@ fun Dial(values: List<Int>, value: Int, modifier: Modifier = Modifier, onChange:
 
     BoxWithConstraints(modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
         val side = (maxWidth - itemWidth) / 2
-        Box(Modifier.size(itemWidth, 52.dp).clip(RoundedCornerShape(16.dp)).background(C.Accent.copy(alpha = 0.18f)).border(1.dp, C.Accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp)))
+        Box(Modifier.size(itemWidth, 52.dp).clip(RoundedCornerShape(16.dp)).background(C.Accent.copy(alpha = 0.14f)).border(1.dp, C.Accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)))
         LazyRow(
             state = state, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = side),
             flingBehavior = rememberSnapFlingBehavior(state), verticalAlignment = Alignment.CenterVertically,

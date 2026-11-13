@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -57,6 +58,19 @@ data class Rule(
     val endMin: Int = 6 * 60,
 )
 
+enum class HabitPlan { WEEKLY, MONTHLY, CUSTOM }
+
+data class Habit(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    /** How much to do each time, in the user's own words ("20 pages", "30 min"). */
+    val target: String,
+    /** ISO weekdays this habit is planned for: 1 = Monday ... 7 = Sunday. */
+    val days: Set<Int>,
+    /** Epoch day it was created; earlier days are never counted as missed. */
+    val createdDay: Long,
+)
+
 data class AppState(
     val channels: List<Channel> = emptyList(),
     val videos: List<Video> = emptyList(),
@@ -74,6 +88,11 @@ data class AppState(
     /** Trusted-clock time of the first channel edit in the current open window; 0 = none yet. */
     val editWindowStart: Long = 0,
     val lastRefresh: Long = 0,
+    /** Null until the user has chosen how they plan. */
+    val habitPlan: HabitPlan? = null,
+    val habits: List<Habit> = emptyList(),
+    /** One entry per tick: "habitId|epochDay". */
+    val habitDone: Set<String> = emptySet(),
 )
 
 class SubTubeApp : Application() {
@@ -263,6 +282,25 @@ object Store {
         return true
     }
 
+    // ---- Habits ----
+
+    fun saveHabit(h: Habit) = update { s ->
+        s.copy(habits = if (s.habits.any { it.id == h.id }) s.habits.map { if (it.id == h.id) h else it } else s.habits + h)
+    }
+
+    fun deleteHabit(id: String) = update { s ->
+        s.copy(habits = s.habits.filter { it.id != id }, habitDone = s.habitDone.filterNot { it.startsWith("$id|") }.toSet())
+    }
+
+    /** Ticks or unticks a habit for a day. Future days and days it is not planned for are ignored. */
+    fun toggleHabit(id: String, day: LocalDate, today: LocalDate = LocalDate.now()): Boolean {
+        val h = state.habits.firstOrNull { it.id == id } ?: return false
+        if (day.isAfter(today) || !Habits.planned(h, day)) return false
+        val key = Habits.key(id, day)
+        update { s -> s.copy(habitDone = if (key in s.habitDone) s.habitDone - key else s.habitDone + key) }
+        return true
+    }
+
     // ---- Daily usage ----
 
     private fun today(): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
@@ -340,6 +378,12 @@ object Store {
         put("channelLockUntil", s.channelLockUntil)
         put("editWindowStart", s.editWindowStart)
         put("lastRefresh", s.lastRefresh)
+        s.habitPlan?.let { put("habitPlan", it.name) }
+        put("habits", JSONArray(s.habits.map {
+            JSONObject().put("id", it.id).put("name", it.name).put("target", it.target)
+                .put("days", JSONArray(it.days.sorted())).put("createdDay", it.createdDay)
+        }))
+        put("habitDone", JSONArray(s.habitDone.toList()))
     }
 
     private fun encodeVideo(v: Video) = JSONObject().put("id", v.id).put("title", v.title).put("channelId", v.channelId)
@@ -374,6 +418,12 @@ object Store {
         channelLockUntil = o.optLong("channelLockUntil"),
         editWindowStart = o.optLong("editWindowStart"),
         lastRefresh = o.optLong("lastRefresh"),
+        habitPlan = o.optString("habitPlan").takeIf { it.isNotEmpty() }?.let(HabitPlan::valueOf),
+        habits = o.optJSONArray("habits").items {
+            val d = it.getJSONArray("days")
+            Habit(it.getString("id"), it.getString("name"), it.optString("target"), (0 until d.length()).map(d::getInt).toSet(), it.getLong("createdDay"))
+        },
+        habitDone = o.optJSONArray("habitDone")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
     )
 }
 

@@ -275,12 +275,25 @@ class BlockerService : AccessibilityService() {
      * During Strict Lock, covers the system screens that could switch SubTube off:
      * uninstall, force stop, clear data, the accessibility switch, device admin, and the clock.
      */
-    private fun tampersWithStrictLock(pkg: String, root: AccessibilityNodeInfo): Boolean {
+    internal fun tampersWithStrictLock(pkg: String, root: AccessibilityNodeInfo): Boolean {
         val isSystemScreen = pkg.contains("settings") || pkg.contains("packageinstaller") ||
             pkg.contains("securitycenter") || pkg.contains("permissioncontroller")
         if (!isSystemScreen) return false
-        fun has(text: String) = runCatching { root.findAccessibilityNodeInfosByText(text) }.getOrNull()?.isNotEmpty() == true
-        return (has("SubTube") && TAMPER_WORDS.any(::has)) || CLOCK_WORDS.any(::has)
+        // Read the screen ourselves rather than asking the system to search it: that search behaves
+        // differently across Android versions and phone makers.
+        val seen = StringBuilder()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 400) {
+            val n = queue.removeFirst()
+            visited++
+            n.text?.let { seen.append(it).append('\n') }
+            n.contentDescription?.let { seen.append(it).append('\n') }
+            for (i in 0 until n.childCount) runCatching { n.getChild(i) }.getOrNull()?.let(queue::add)
+        }
+        val text = seen.toString().lowercase()
+        return (text.contains("subtube") && TAMPER_WORDS.any(text::contains)) || CLOCK_WORDS.any(text::contains)
     }
 
     companion object {
@@ -325,7 +338,7 @@ class BlockerService : AccessibilityService() {
         private val ADDRESS_HINTS = listOf("url", "address", "omnibox", "omnibar", "location_bar", "browser_title", "browser_text", "toolbar_title")
 
         private val TAMPER_WORDS = listOf(
-            "uninstall", "force stop", "deactivate", "use subtube", "clear storage", "clear data",
+            "uninstall", "force stop", "deactivate", "use subtube", "stop subtube", "turn off", "clear storage", "clear data", "remove",
             "अनइंस्टॉल", "ज़बरदस्ती रोकें", "बंद करें", "डेटा मिटाएं",
         )
         private val CLOCK_WORDS = listOf("set time automatically", "automatic date", "use network-provided time", "set date")

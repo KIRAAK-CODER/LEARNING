@@ -3,6 +3,7 @@ package com.subtube.app
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -116,6 +117,72 @@ class LogicTest {
         // A link in the middle of a browser's own screen (history, bookmarks) is not the address bar.
         val middle = node("android.widget.FrameLayout", null, 0, null, node(tv, "reddit.com", h / 2))
         assertNull(service.scanForAddress(middle, isBrowser = true))
+    }
+
+    @Test
+    fun strictLockCoversScreensThatCouldSwitchSubTubeOff() {
+        service = org.robolectric.Robolectric.setupService(BlockerService::class.java)
+        val tv = "android.widget.TextView"
+        fun screen(vararg texts: String) = node("android.widget.FrameLayout", null, 0, null, *texts.map { node(tv, it, 100) }.toTypedArray())
+
+        // App info, the uninstall dialog, the accessibility switch, device admin, and the clock.
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Uninstall", "Force stop")))
+        assertTrue(service.tampersWithStrictLock("com.google.android.packageinstaller", screen("SubTube", "Do you want to uninstall this app?")))
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Use SubTube")))
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Deactivate this device admin app")))
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("Date & time", "Set time automatically")))
+        // Ordinary settings screens and other apps are left alone.
+        assertFalse(service.tampersWithStrictLock("com.android.settings", screen("Wi-Fi", "Bluetooth", "Display")))
+        assertFalse(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Notifications")))
+        assertFalse(service.tampersWithStrictLock("com.whatsapp", screen("SubTube", "Uninstall")))
+    }
+
+    @Test
+    fun habitsAreTickedAndCounted() {
+        val mon = java.time.LocalDate.of(2026, 11, 9)
+        val fri = mon.plusDays(4)
+        val read = Habit(name = "Read", target = "20 pages", days = (1..7).toSet(), createdDay = mon.toEpochDay())
+        val gym = Habit(name = "Gym", target = "45 min", days = setOf(1, 3, 5), createdDay = mon.toEpochDay())
+        val late = Habit(name = "Late", target = "", days = (1..7).toSet(), createdDay = mon.plusDays(3).toEpochDay())
+        listOf(read, gym, late).forEach(Store::saveHabit)
+
+        assertFalse("not planned on Tuesday", Store.toggleHabit(gym.id, mon.plusDays(1), fri))
+        assertFalse("the future cannot be ticked", Store.toggleHabit(read.id, fri.plusDays(1), fri))
+        assertFalse("did not exist yet", Store.toggleHabit(late.id, mon, fri))
+        for (d in 0L..4L) assertTrue(Store.toggleHabit(read.id, mon.plusDays(d), fri))
+        assertTrue(Store.toggleHabit(gym.id, mon, fri))
+        assertTrue(Store.toggleHabit(gym.id, mon.plusDays(2), fri))
+        assertTrue(Store.toggleHabit(late.id, mon.plusDays(3), fri))
+        val s = Store.state
+        val week = Habits.weekOf(fri)
+        assertEquals(mon, week.first())
+        assertEquals(7, week.size)
+
+        assertEquals(1f, Habits.dayRate(s, mon))                      // read + gym, both done
+        assertEquals(1f, Habits.dayRate(s, mon.plusDays(1)))          // only read planned
+        assertEquals(1f / 3f, Habits.dayRate(s, fri)!!, 0.001f)       // read done; gym and late not
+        val gymTally = Habits.tally(s, gym, week, fri)
+        assertEquals(2 to 3, gymTally.done to gymTally.planned)
+        val lateTally = Habits.tally(s, late, week, fri)
+        assertEquals("days before it existed are not misses", 1 to 2, lateTally.done to lateTally.planned)
+        val all = Habits.overall(s, week, fri)
+        assertEquals(8 to 10, all.done to all.planned)
+        // Friday is unfinished, so the streak is Monday to Thursday; finishing Friday makes it five.
+        assertEquals(4, Habits.streak(s, fri))
+        Store.toggleHabit(gym.id, fri, fri)
+        Store.toggleHabit(late.id, fri, fri)
+        assertEquals(5, Habits.streak(Store.state, fri))
+
+        // Unticking works, deleting a habit removes its ticks, and it all survives a restart.
+        assertTrue(Store.toggleHabit(read.id, mon, fri))
+        assertEquals(0.5f, Habits.dayRate(Store.state, mon))
+        Store.deleteHabit(gym.id)
+        assertTrue(Store.state.habitDone.none { it.startsWith(gym.id) })
+        Store.update { it.copy(habitPlan = HabitPlan.CUSTOM) }
+        val before = Store.state
+        Store.init(RuntimeEnvironment.getApplication())
+        assertEquals(before, Store.state)
+        assertEquals(31, Habits.monthOf(java.time.LocalDate.of(2026, 12, 15)).size)
     }
 
     @Test
@@ -395,6 +462,28 @@ class UiTest {
         compose.waitForIdle()
         compose.onNodeWithText("Remove block").assertDoesNotExist()
         assertEquals(1, Store.state.rules.size)
+    }
+
+    @Test
+    fun habitsScreenAsksForAPlanThenTicksToday() {
+        compose.onNodeWithText("Habits").performClick()
+        compose.onNodeWithText("How do you want to plan?").assertIsDisplayed()
+        compose.onNodeWithText("Custom").performClick()
+        compose.waitForIdle()
+        assertEquals(HabitPlan.CUSTOM, Store.state.habitPlan)
+        compose.onNodeWithText("Add your first task").assertIsDisplayed()
+
+        val today = java.time.LocalDate.now()
+        val h = Habit(name = "Read", target = "20 pages", days = (1..7).toSet(), createdDay = today.minusDays(10).toEpochDay())
+        Store.saveHabit(h)
+        compose.onNodeWithText("0/1").assertIsDisplayed()
+        compose.onAllNodesWithText("Read")[0].performClick()
+        compose.waitForIdle()
+        assertTrue(Habits.done(Store.state, h, today))
+        compose.onNodeWithText("1/1").assertIsDisplayed()
+        compose.onNodeWithText("All done. Well kept.").assertIsDisplayed()
+        compose.onNode(androidx.compose.ui.test.hasTestTag("habits-list")).performScrollToNode(androidx.compose.ui.test.hasText("By task"))
+        compose.onNodeWithText("By task").assertIsDisplayed()
     }
 
     @Test
