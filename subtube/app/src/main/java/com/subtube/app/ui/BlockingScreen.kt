@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NoAdultContent
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -124,7 +125,7 @@ fun BlockingScreen() {
 
         item {
             when {
-                serviceOn -> ActiveCard(state.rules.size + listOf(state.blockShorts, state.blockReels, state.blockAdult).count { it })
+                serviceOn -> ActiveCard(state.rules.size + listOf(state.blockShorts, state.blockReels, state.blockAdult, state.safeSearch).count { it })
                 enabled -> StoppedCard()
                 else -> SetupCard()
             }
@@ -142,6 +143,10 @@ fun BlockingScreen() {
                 ToggleRow(Icons.Rounded.VideoLibrary, "Instagram Reels", "App and browser", state.blockReels) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockReels = v) }) toast(context, LOCKED_MSG)
                 }
+                HorizontalDivider(color = C.Outline)
+                ToggleRow(Icons.Rounded.SearchOff, "Safe Search", "Adult searches, in any app or browser", state.safeSearch) { on ->
+                    if (!Store.setToggle(on) { s, v -> s.copy(safeSearch = v) }) toast(context, LOCKED_MSG)
+                }
             }
         }
 
@@ -152,7 +157,7 @@ fun BlockingScreen() {
         item { SectionTitle("Websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
         if (state.blockAdult || sites.isNotEmpty()) item {
             Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                if (state.blockAdult) ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "Sites and searches, any browser", true) {
+                if (state.blockAdult) ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "In any browser", true) {
                     if (!Store.setToggle(false) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
                 }
                 sites.forEachIndexed { i, r ->
@@ -495,7 +500,7 @@ private fun SiteSheet(onDismiss: () -> Unit, onDone: (String) -> Unit) {
             Text("Block a website", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
             Text("Quick add", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickSite(Icons.Rounded.NoAdultContent, "Adult websites", "Adult sites and searches", added = state.blockAdult) {
+                QuickSite(Icons.Rounded.NoAdultContent, "Adult websites", "Thousands of adult sites", added = state.blockAdult) {
                     Store.setToggle(true) { s, v -> s.copy(blockAdult = v) }
                 }
                 for (site in PRESET_SITES) QuickSite(Icons.Rounded.Language, site, "Every page of the site", added = state.rules.any { it.isSite && it.target == site }) { onDone(site) }

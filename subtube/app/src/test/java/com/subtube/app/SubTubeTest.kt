@@ -63,17 +63,43 @@ class LogicTest {
     }
 
     @Test
-    fun adultSearchesAreBlocked() {
-        Store.update { it.copy(blockAdult = true) }
+    fun safeSearchBlocksAdultSearchesOnAnySite() {
+        Store.update { it.copy(safeSearch = true) }
         val s = Store.state
-        assertEquals("This search", Blocker.forUrl("google.com/search?q=porn+videos&sca_esv=1", s).verdict?.what)
-        assertEquals("This search", Blocker.forUrl("https://www.google.co.in/search?q=sexy%20video", s).verdict?.what)
-        assertEquals("This search", Blocker.forUrl("bing.com/images/search?q=nude+pics", s).verdict?.what)
-        assertNull(Blocker.forUrl("google.com/search?q=sussex+university", s).verdict)
-        assertNull(Blocker.forUrl("google.com/search?q=java+tutorial", s).verdict)
-        assertNull("only search engines are checked this way", Blocker.forUrl("example.com/blog?q=porn", s).verdict)
-        Store.update { it.copy(blockAdult = false) }
+        fun blocked(url: String) = Blocker.forUrl(url, s).verdict
+        assertEquals(Verdict("This search", "Safe Search is on in SubTube.", Kind.SITE), blocked("google.com/search?q=porn+videos&sca_esv=1"))
+        for (url in listOf(
+            "https://www.google.co.in/search?q=sexy%20video", "bing.com/images/search?q=nude+pics", "duckduckgo.com/?q=xxx+hd",
+            "m.youtube.com/results?search_query=hot+bhabhi", "example.com/find?q=bestpornvideos", "reddit.com/search/?q=nsfw",
+            "google.com/search?q=%E0%A4%B8%E0%A5%87%E0%A4%95%E0%A5%8D%E0%A4%B8+video", "google.com/search?q=blue+film",
+        )) assertEquals(url, "This search", blocked(url)?.what)
+        for (url in listOf(
+            "google.com/search?q=sussex+university", "google.com/search?q=java+tutorial", "google.com/search?q=essex+weather",
+            "m.youtube.com/results?search_query=venom+tech", "example.com/porn-addiction-help", "google.com/search?q=analysis+of+data",
+            "google.com/search?q=cricket+score",
+        )) assertNull(url, blocked(url))
+        Store.update { it.copy(safeSearch = false) }
         assertNull(Blocker.forUrl("google.com/search?q=porn", Store.state).verdict)
+    }
+
+    @Test
+    fun safeSearchReadsSearchBoxesInsideApps() {
+        service = org.robolectric.Robolectric.setupService(BlockerService::class.java)
+        val h = service.resources.displayMetrics.heightPixels
+        val frame = "android.widget.FrameLayout"
+        fun box(text: String, top: Int = 20, id: String? = "com.app:id/search_query", cls: String = "android.widget.TextView") = node(cls, text, top, id)
+
+        // YouTube-style results screen: the query sits in a bar at the top.
+        assertEquals("sexy video", service.scanScreen(node(frame, null, 0, null, box("sexy video")), false).search)
+        assertEquals("xxx", service.scanScreen(node(frame, null, 0, null, box("xxx", id = null, cls = "android.widget.EditText")), false).search)
+        // An ordinary search is left alone.
+        assertNull(service.scanScreen(node(frame, null, 0, null, box("venom tech review")), false).search)
+        // The same words in ordinary content (a title lower down, a label that is not a search box) do not count.
+        assertNull(service.scanScreen(node(frame, null, 0, null, box("sexy video", top = h / 2)), false).search)
+        assertNull(service.scanScreen(node(frame, null, 0, null, box("sexy video", id = "com.app:id/title")), false).search)
+        // Still typing: wait until the search is sent.
+        val typing = box("sex", id = null, cls = "android.widget.EditText").also { it.isFocused = true; it.isEditable = true }
+        assertNull(service.scanScreen(node(frame, null, 0, null, typing), false).search)
     }
 
     @Test
@@ -192,6 +218,7 @@ class LogicTest {
         Store.init(app)
         assertTrue(Store.state.blockAdult)
         assertEquals(PRESET_SITES, Store.state.rules.filter { it.isSite }.map { it.target })
+        assertTrue("Safe Search starts switched on", Store.state.safeSearch)
         assertEquals(Kind.SITE, Blocker.forUrl("m.facebook.com/home", Store.state).verdict?.kind)
         // Removing one and restarting must not bring it back.
         Store.deleteRule(Store.state.rules.first().id)

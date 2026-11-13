@@ -39,6 +39,8 @@ class BlockerService : AccessibilityService() {
     private var scanPkg = ""
     private var scanAt = 0L
     private var scanResult: String? = null
+    /** Adult words found in a search box by the last screen scan, if any. */
+    private var scanSearch: String? = null
     private var ticks = 0
 
     private val tick = object : Runnable {
@@ -148,10 +150,14 @@ class BlockerService : AccessibilityService() {
         lastApp = pkg
         val url = addressBarText(pkg, root)
         lastAddress = url
-        if (url == null) return null
-        val result = Blocker.forUrl(url, s)
-        activeSiteRules = result.rules
-        return result.verdict
+        if (url != null) {
+            val result = Blocker.forUrl(url, s)
+            activeSiteRules = result.rules
+            result.verdict?.let { return it }
+        }
+        // A search made inside an app (YouTube, the Google app, ...) has no address to read,
+        // but the words are still sitting in its search box.
+        return if (s.safeSearch && scanSearch != null) Blocker.SEARCH else null
     }
 
     internal fun apply(verdict: Verdict?) {
@@ -218,25 +224,43 @@ class BlockerService : AccessibilityService() {
         if (bar != null) {
             // While the user is typing, the bar holds a half-written address, not the open page.
             if (bar.isFocused) return null
-            bar.text?.toString()?.takeIf(Blocker::looksLikeAddress)?.let { return it }
+            bar.text?.toString()?.takeIf(Blocker::looksLikeAddress)?.let {
+                scanSearch = null
+                return it
+            }
         }
-        if (pkg in launchers || pkg == "com.android.systemui") return null
+        if (pkg in launchers || pkg == "com.android.systemui") {
+            scanSearch = null
+            return null
+        }
         val isBrowser = known != null || pkg in otherBrowsers
         // Walking the screen costs more than an id lookup, so do it at most a couple of times a second.
         val now = SystemClock.elapsedRealtime()
-        if (pkg == scanPkg && now - scanAt < (if (isBrowser) 500 else 1200)) return scanResult
+        if (pkg == scanPkg && now - scanAt < (if (isBrowser) 500 else 700)) return scanResult
         scanPkg = pkg
         scanAt = now
-        scanResult = runCatching { scanForAddress(root, isBrowser) }.getOrNull()
+        val scan = runCatching { scanScreen(root, isBrowser) }.getOrNull()
+        scanResult = scan?.address
+        scanSearch = scan?.search
         return scanResult
     }
 
+    internal class Scan(val address: String?, val search: String?)
+
+    internal fun scanForAddress(root: AccessibilityNodeInfo, isBrowser: Boolean): String? = scanScreen(root, isBrowser).address
+
     /**
-     * Looks for the address bar by shape rather than by name: a short piece of text that reads like
-     * a web address, sitting in the top (or, in browsers, bottom) bar and outside the page itself.
-     * Apps that are not browsers only count when a web page is actually being shown.
+     * One walk over the screen that looks for two things.
+     *
+     * The address bar, by shape rather than by name: a short piece of text that reads like a web
+     * address, sitting in the top (or, in browsers, bottom) bar and outside the page itself. Apps
+     * that are not browsers only count when a web page is actually being shown.
+     *
+     * A search box holding adult words: a text field or anything named "search"/"query" near the
+     * top. A box the user is still typing in is skipped, so the cover comes up when the search is
+     * sent, not halfway through a word.
      */
-    internal fun scanForAddress(root: AccessibilityNodeInfo, isBrowser: Boolean): String? {
+    internal fun scanScreen(root: AccessibilityNodeInfo, isBrowser: Boolean): Scan {
         val screenH = resources.displayMetrics.heightPixels
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -245,30 +269,36 @@ class BlockerService : AccessibilityService() {
         var sawWebPage = false
         var best: String? = null
         var bestScore = 0
+        var search: String? = null
         while (queue.isNotEmpty() && visited < 260) {
             val n = queue.removeFirst()
             visited++
             val cls = n.className?.toString().orEmpty()
             if (cls.contains("WebView")) {
-                // The page's own text is not the address bar; never look inside it.
+                // The page's own text is neither the address bar nor a search box; never look inside it.
                 sawWebPage = true
                 continue
             }
             val text = n.text?.toString()
-            if (text != null && !(n.isFocused && n.isEditable) && Blocker.looksLikeAddress(text)) {
-                n.getBoundsInScreen(rect)
+            if (text != null && !(n.isFocused && n.isEditable)) {
                 val id = n.viewIdResourceName.orEmpty().lowercase()
-                val named = ADDRESS_HINTS.any { id.contains(it) }
-                val inBar = rect.top < screenH * 0.22f || (isBrowser && rect.bottom > screenH * 0.86f)
-                val score = (if (named) 2 else 0) + (if (inBar) 1 else 0) + (if (cls.contains("EditText")) 1 else 0)
-                if ((named || inBar) && score > bestScore) {
-                    best = text
-                    bestScore = score
+                if (Blocker.looksLikeAddress(text)) {
+                    n.getBoundsInScreen(rect)
+                    val named = ADDRESS_HINTS.any { id.contains(it) }
+                    val inBar = rect.top < screenH * 0.22f || (isBrowser && rect.bottom > screenH * 0.86f)
+                    val score = (if (named) 2 else 0) + (if (inBar) 1 else 0) + (if (cls.contains("EditText")) 1 else 0)
+                    if ((named || inBar) && score > bestScore) {
+                        best = text
+                        bestScore = score
+                    }
+                } else if (search == null && text.length in 2..200 && (cls.contains("EditText") || id.contains("search") || id.contains("query"))) {
+                    n.getBoundsInScreen(rect)
+                    if (rect.top < screenH * 0.3f && Blocker.isAdultQuery(text)) search = text
                 }
             }
             for (i in 0 until n.childCount) runCatching { n.getChild(i) }.getOrNull()?.let(queue::add)
         }
-        return if (isBrowser || sawWebPage) best else null
+        return Scan(if (isBrowser || sawWebPage) best else null, search)
     }
 
     /**

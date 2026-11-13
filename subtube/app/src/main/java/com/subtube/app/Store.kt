@@ -81,6 +81,8 @@ data class AppState(
     val blockShorts: Boolean = false,
     val blockReels: Boolean = false,
     val blockAdult: Boolean = false,
+    /** Covers adult searches in any browser or app. */
+    val safeSearch: Boolean = false,
     /** Trusted-clock time at which Strict Lock ends; 0 = off. */
     val strictUntil: Long = 0,
     /** Trusted-clock time at which the channel list unlocks; 0 = not locked. */
@@ -161,6 +163,7 @@ object Store {
         prefs = context.getSharedPreferences("subtube", Context.MODE_PRIVATE)
         prefs.getString("state", null)?.let { runCatching { state = decode(JSONObject(it)) } }
         addPresetsOnce()
+        addSafeSearchOnce()
         loadUsage()
     }
 
@@ -172,6 +175,13 @@ object Store {
             s.copy(blockAdult = true, rules = s.rules + missing.map { Rule(isSite = true, target = it, label = it) })
         }
         prefs.edit().putBoolean("presets_v1", true).apply()
+    }
+
+    /** Safe Search arrived in a later version; switch it on once for everyone, new or updating. */
+    private fun addSafeSearchOnce() {
+        if (prefs.getBoolean("presets_v2", false)) return
+        update { it.copy(safeSearch = true) }
+        prefs.edit().putBoolean("presets_v2", true).apply()
     }
 
     @Synchronized
@@ -374,6 +384,7 @@ object Store {
         put("blockShorts", s.blockShorts)
         put("blockReels", s.blockReels)
         put("blockAdult", s.blockAdult)
+        put("safeSearch", s.safeSearch)
         put("strictUntil", s.strictUntil)
         put("channelLockUntil", s.channelLockUntil)
         put("editWindowStart", s.editWindowStart)
@@ -414,6 +425,7 @@ object Store {
         blockShorts = o.optBoolean("blockShorts"),
         blockReels = o.optBoolean("blockReels"),
         blockAdult = o.optBoolean("blockAdult"),
+        safeSearch = o.optBoolean("safeSearch"),
         strictUntil = o.optLong("strictUntil"),
         channelLockUntil = o.optLong("channelLockUntil"),
         editWindowStart = o.optLong("editWindowStart"),

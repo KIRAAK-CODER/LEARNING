@@ -13,6 +13,8 @@ object Blocker {
 
     val SHORTS = Verdict("YouTube Shorts", SWITCHED_OFF, Kind.FEED)
     val REELS = Verdict("Instagram Reels", SWITCHED_OFF, Kind.FEED)
+    /** A blocked search inside an app; in a browser the same verdict is used with [Kind.SITE]. */
+    val SEARCH = Verdict("This search", "Safe Search is on in SubTube.", Kind.FEED)
 
     fun forApp(pkg: String, s: AppState): Verdict? {
         for (r in s.rules) {
@@ -33,7 +35,7 @@ object Blocker {
             s.blockShorts && hostMatches(host, "youtube.com") && path.startsWith("/shorts") -> SHORTS.copy(kind = Kind.SITE)
             s.blockReels && hostMatches(host, "instagram.com") && path.startsWith("/reel") -> REELS.copy(kind = Kind.SITE)
             s.blockAdult && isAdultHost(host) -> Verdict("This website", ADULT_REASON, Kind.SITE)
-            s.blockAdult && isSearchEngine(host) && isAdultSearch(path) -> Verdict("This search", ADULT_REASON, Kind.SITE)
+            s.safeSearch && isAdultSearchUrl(host, path) -> SEARCH.copy(kind = Kind.SITE)
             else -> null
         }
         return UrlResult(verdict, matching)
@@ -103,14 +105,36 @@ object Blocker {
     private fun isSearchEngine(host: String) =
         host.startsWith("google.") || host.contains(".google.") || SEARCH_HOSTS.any { hostMatches(host, it) }
 
-    private val ADULT_SEARCH_WORDS = setOf(
-        "sex", "sexy", "porn", "porno", "pornhub", "xxx", "nude", "nudes", "naked", "hentai", "nsfw", "boobs", "pussy",
-        "milf", "xvideos", "xnxx", "xhamster", "onlyfans", "bluefilm", "chudai", "sexvideo", "bfvideo",
+    // Whole words, so "sussex" or "essexboy" never match "sex". English, Hinglish and Hindi.
+    private val SEARCH_WORDS = setOf(
+        "sex", "sexy", "sexi", "seks", "sexual", "porn", "porno", "pron", "p0rn", "xxx", "nude", "nudes", "nudity", "naked",
+        "hentai", "nsfw", "boob", "boobs", "tits", "nipple", "nipples", "pussy", "vagina", "penis", "milf", "bdsm", "fetish",
+        "erotic", "erotica", "horny", "orgasm", "blowjob", "handjob", "threesome", "anal", "fuck", "fucking", "fucked",
+        "stripper", "striptease", "escort", "escorts", "camgirl", "upskirt", "onlyfans", "xvideos", "xnxx", "xhamster",
+        "pornhub", "redtube", "youporn", "brazzers", "playboy", "bluefilm", "sexvideo", "bfvideo", "chudai", "chut", "lund",
+        "gaand", "randi", "nangi", "nanga", "ashleel", "kamasutra", "masturbate", "masturbation", "hotsex", "adultvideo",
+        "सेक्स", "सेक्सी", "नंगी", "नंगा", "चुदाई", "पोर्न", "अश्लील",
+    )
+    /** Counted even inside a longer word: "bestpornvideos", "xxxhd". */
+    private val SEARCH_FRAGMENTS = listOf("porn", "xxx", "hentai", "xnxx", "xvideo")
+    private val SEARCH_PHRASES = listOf(
+        "blue film", "bf video", "sexy video", "adult video", "adult movie", "hot bhabhi", "desi mms", "viral mms", "leaked mms",
+        "18+ video", "ब्लू फिल्म",
     )
 
-    /** Whether a search-results address ("/search?q=...") is looking for adult content. */
-    fun isAdultSearch(path: String): Boolean {
-        val words = path.replace("%20", " ").split(Regex("[^a-z0-9]+"))
-        return words.any { it in ADULT_SEARCH_WORDS || it.contains("porn") || it.contains("xxx") }
+    /** Whether something typed into a search box is looking for adult content. */
+    fun isAdultQuery(raw: String): Boolean {
+        val text = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw).lowercase().replace('+', ' ')
+        if (SEARCH_PHRASES.any(text::contains)) return true
+        return text.split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).any { w -> w in SEARCH_WORDS || SEARCH_FRAGMENTS.any(w::contains) }
+    }
+
+    /**
+     * Whether a page address is an adult search. On a search engine the whole path counts; on any
+     * other site only the part after "?", which is where a site's own search box puts the words.
+     */
+    fun isAdultSearchUrl(host: String, path: String): Boolean {
+        val query = if (isSearchEngine(host)) path else path.substringAfter('?', "")
+        return query.isNotEmpty() && isAdultQuery(query)
     }
 }
