@@ -11,7 +11,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -32,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,7 +62,7 @@ import com.subtube.app.Store
 import com.subtube.app.Video
 
 @Composable
-fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
+fun PlayerScreen(video: Video, vertical: Boolean, queue: List<Video>, onPlayOther: (Video) -> Unit, onChannel: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as Activity
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -59,6 +70,10 @@ fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var exitFullscreen by remember { mutableStateOf<(() -> Unit)?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var player by remember { mutableStateOf<YouTubePlayer?>(null) }
+    // While the video is paused or finished, YouTube's player shows a "More videos" wall.
+    // We put our own still frame over it instead, with a play button.
+    var resting by remember { mutableStateOf(false) }
 
     LaunchedEffect(video.id) { Store.update { it.copy(watched = it.watched + video.id) } }
 
@@ -82,11 +97,22 @@ fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
             })
             initialize(
                 object : AbstractYouTubePlayerListener() {
-                    override fun onReady(youTubePlayer: YouTubePlayer) = youTubePlayer.loadVideo(video.id, 0f)
+                    override fun onReady(youTubePlayer: YouTubePlayer) {
+                        player = youTubePlayer
+                        youTubePlayer.loadVideo(video.id, 0f)
+                    }
 
                     override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
-                        // Re-cue at the end so YouTube's "more videos" wall never appears.
-                        if (state == PlayerConstants.PlayerState.ENDED) youTubePlayer.cueVideo(video.id, 0f)
+                        when (state) {
+                            PlayerConstants.PlayerState.PLAYING, PlayerConstants.PlayerState.BUFFERING -> resting = false
+                            PlayerConstants.PlayerState.PAUSED, PlayerConstants.PlayerState.VIDEO_CUED -> resting = true
+                            PlayerConstants.PlayerState.ENDED -> {
+                                // Re-cue at the end so the player goes back to its first frame.
+                                resting = true
+                                youTubePlayer.cueVideo(video.id, 0f)
+                            }
+                            else -> {}
+                        }
                     }
 
                     override fun onError(youTubePlayer: YouTubePlayer, e: PlayerConstants.PlayerError) {
@@ -134,26 +160,58 @@ fun PlayerScreen(video: Video, vertical: Boolean, onBack: () -> Unit) {
     }
 
     val avatar = Store.state.channels.firstOrNull { it.id == video.channelId }?.avatar.orEmpty()
+    val watched = Store.state.watched
+
+    val restingCover: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier.background(Color.Black).clickable(onClickLabel = "Play") { player?.play() }, contentAlignment = Alignment.Center) {
+            AsyncImage(video.thumb, null, Modifier.fillMaxSize(), contentScale = if (vertical) ContentScale.Crop else ContentScale.Fit)
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+            Box(Modifier.size(64.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(40.dp))
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             TopBar("", onBack)
             if (vertical) Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                AndroidView(factory = { playerView }, modifier = Modifier.aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(16.dp)))
-            } else AndroidView(factory = { playerView }, modifier = Modifier.fillMaxWidth())
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                Text(video.title, color = C.Text, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = if (vertical) 2 else 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(avatar, video.channelName, 36)
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(video.channelName, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        if (video.published.isNotEmpty()) Text(video.published, color = C.Muted, fontSize = 13.sp)
+                Box(Modifier.aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(16.dp))) {
+                    AndroidView(factory = { playerView }, modifier = Modifier.fillMaxSize())
+                    if (resting && !isFullscreen) restingCover(Modifier.fillMaxSize())
+                }
+            } else Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                AndroidView(factory = { playerView }, modifier = Modifier.fillMaxWidth())
+                if (resting && !isFullscreen) restingCover(Modifier.fillMaxSize())
+            }
+            LazyColumn(if (vertical) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                        Text(video.title, color = C.Text, fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = if (vertical) 2 else 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Row(Modifier.padding(top = 14.dp).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Open ${video.channelName}", onClick = onChannel), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(avatar, video.channelName, 36)
+                            Column(Modifier.padding(start = 12.dp, end = 8.dp)) {
+                                Text(video.channelName, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                if (video.published.isNotEmpty()) Text(video.published, color = C.Muted, fontSize = 13.sp)
+                            }
+                        }
+                        error?.let { Card(Modifier.padding(top = 20.dp)) { Text(it, color = C.Danger, fontSize = 14.sp, lineHeight = 20.sp) } }
                     }
                 }
-                error?.let { Card(Modifier.padding(top = 20.dp)) { Text(it, color = C.Danger, fontSize = 14.sp, lineHeight = 20.sp) } }
+                // Opened from a playlist: the rest of that playlist, so a series can be followed in order.
+                if (queue.size > 1) {
+                    item { SectionTitle("In this playlist", Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)) }
+                    itemsIndexed(queue, key = { _, v -> v.id }) { i, v ->
+                        Box(if (v.id == video.id) Modifier.background(C.Glass) else Modifier) {
+                            VideoRow(v, v.id in watched && v.id != video.id, i + 1) { if (v.id != video.id) onPlayOther(v) }
+                        }
+                    }
+                }
             }
         }
         fullscreenView?.let { view ->
             key(view) { AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().background(Color.Black)) }
+            if (resting) restingCover(Modifier.fillMaxSize())
         }
     }
 }

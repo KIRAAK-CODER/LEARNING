@@ -136,16 +136,16 @@ fun BlockingScreen() {
         item { SectionTitle("Quick blocks", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
         item {
             Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                ToggleRow(Icons.Rounded.SearchOff, "Safe Search", "Adult searches, on any site or app", state.safeSearch) { on ->
+                    if (!Store.setToggle(on) { s, v -> s.copy(safeSearch = v) }) toast(context, LOCKED_MSG)
+                }
+                HorizontalDivider(color = C.Outline)
                 ToggleRow(Icons.Rounded.SlowMotionVideo, "YouTube Shorts", "App and browser", state.blockShorts) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockShorts = v) }) toast(context, LOCKED_MSG)
                 }
                 HorizontalDivider(color = C.Outline)
                 ToggleRow(Icons.Rounded.VideoLibrary, "Instagram Reels", "App and browser", state.blockReels) { on ->
                     if (!Store.setToggle(on) { s, v -> s.copy(blockReels = v) }) toast(context, LOCKED_MSG)
-                }
-                HorizontalDivider(color = C.Outline)
-                ToggleRow(Icons.Rounded.SearchOff, "Safe Search", "Adult searches, in any app or browser", state.safeSearch) { on ->
-                    if (!Store.setToggle(on) { s, v -> s.copy(safeSearch = v) }) toast(context, LOCKED_MSG)
                 }
             }
         }
@@ -155,19 +155,16 @@ fun BlockingScreen() {
         fun open(r: Rule) = if (strict) toast(context, LOCKED_MSG) else editing = r
 
         item { SectionTitle("Websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
-        if (state.blockAdult || sites.isNotEmpty()) item {
+        if (sites.isNotEmpty()) item {
             Card(Modifier.padding(horizontal = 16.dp), PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                if (state.blockAdult) ToggleRow(Icons.Rounded.NoAdultContent, "Adult websites", "In any browser", true) {
-                    if (!Store.setToggle(false) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
-                }
                 sites.forEachIndexed { i, r ->
-                    if (i > 0 || state.blockAdult) HorizontalDivider(color = C.Outline)
+                    if (i > 0) HorizontalDivider(color = C.Outline)
                     RuleRow(r) { open(r) }
                 }
             }
         }
         item {
-            TonalButton("Add website", Modifier.padding(horizontal = 16.dp).padding(top = if (state.blockAdult || sites.isNotEmpty()) 12.dp else 0.dp).fillMaxWidth(), Icons.Rounded.Add) { addingSite = true }
+            TonalButton("Add website", Modifier.padding(horizontal = 16.dp).padding(top = if (sites.isNotEmpty()) 12.dp else 0.dp).fillMaxWidth(), Icons.Rounded.Add) { addingSite = true }
         }
 
         item { SectionTitle("Apps", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
@@ -267,7 +264,7 @@ private fun StoppedCard() {
             }
         }
         Text(
-            "1.  Open Accessibility settings\n2.  Switch SubTube off, then on again\n3.  In App info, set Battery to Unrestricted and allow Autostart if your phone has it",
+            "1.  Open Accessibility settings\n2.  Switch My Tube off, then on again\n3.  In App info, set Battery to Unrestricted and allow Autostart if your phone has it",
             color = C.Text, fontSize = 14.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 14.dp, bottom = 16.dp),
         )
         PrimaryButton("Open Accessibility settings", Modifier.fillMaxWidth()) { openAccessibility(context) }
@@ -287,7 +284,7 @@ private fun SetupCard() {
             }
         }
         Text(
-            "1.  Open Accessibility settings\n2.  Tap SubTube under Installed apps\n3.  Switch it on",
+            "1.  Open Accessibility settings\n2.  Tap My Tube under Installed apps\n3.  Switch it on",
             color = C.Text, fontSize = 14.sp, lineHeight = 24.sp, modifier = Modifier.padding(top = 14.dp),
         )
         Text(
@@ -311,7 +308,7 @@ private fun StrictCard(strict: Boolean) {
 
     Card(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile(Icons.Rounded.Lock, if (strict) C.Danger else C.Accent)
+            IconTile(Icons.Rounded.Lock, if (strict) C.Danger else C.Text)
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text("Strict Lock", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -323,7 +320,7 @@ private fun StrictCard(strict: Boolean) {
         }
         if (strict) {
             Text(
-                "Until the timer ends you can't remove, change or switch off any block, uninstall SubTube, or change the phone's clock.",
+                "Until the timer ends you can't remove, change or switch off any block, uninstall My Tube, or change the phone's clock.",
                 color = C.Muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 14.dp),
             )
         } else {
@@ -335,14 +332,14 @@ private fun StrictCard(strict: Boolean) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Uninstall protection", color = C.Text, fontSize = 15.sp)
-                Text("Stops SubTube from being removed", color = C.Muted, fontSize = 13.sp)
+                Text("Stops My Tube from being removed", color = C.Muted, fontSize = 13.sp)
             }
             Switch(checked = adminOn, onCheckedChange = { on ->
                 when {
                     on -> context.startActivity(
                         Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                             .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-                            .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Stops SubTube from being uninstalled during Strict Lock.")
+                            .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Stops My Tube from being uninstalled during Strict Lock.")
                     )
                     strict -> toast(context, LOCKED_MSG)
                     else -> { dpm.removeActiveAdmin(admin); ticker.longValue++ }
@@ -357,7 +354,7 @@ private fun StrictCard(strict: Boolean) {
         title = { Text("Lock for ${days(n)}?") },
         text = {
             Text(
-                "For ${days(n)} you won't be able to remove or loosen any block, uninstall SubTube, or change the phone's clock. This can't be cancelled." +
+                "For ${days(n)} you won't be able to remove or loosen any block, uninstall My Tube, or change the phone's clock. This can't be cancelled." +
                     if (!(BlockerService.isEnabled(context) && BlockerService.running)) "\n\nThe blocker isn't running. Turn it on first, or nothing will be enforced." else ""
             )
         },
@@ -437,7 +434,7 @@ private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
                         selected = rule.mode == mode, onClick = { rule = rule.copy(mode = mode) },
                         shape = SegmentedButtonDefaults.itemShape(i, modes.size), icon = {},
                         colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = C.Accent.copy(alpha = 0.18f), activeContentColor = C.Text,
+                            activeContainerColor = C.Text, activeContentColor = C.OnAccent,
                             inactiveContainerColor = Color.Transparent, inactiveContentColor = C.Muted,
                             activeBorderColor = C.Outline, inactiveBorderColor = C.Outline,
                         ),
@@ -492,20 +489,32 @@ private fun TimeButton(text: String, modifier: Modifier, onClick: () -> Unit) {
 
 @Composable
 private fun SiteSheet(onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val context = LocalContext.current
     val state = Store.state
     var text by remember { mutableStateOf("") }
     val domain = Blocker.cleanDomain(text)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
-            Text("Block a website", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
-            Text("Quick add", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickSite(Icons.Rounded.NoAdultContent, "Adult websites", "Thousands of adult sites", added = state.blockAdult) {
-                    Store.setToggle(true) { s, v -> s.copy(blockAdult = v) }
+            Text("Block a website", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Adult websites lives only here, so it is not spelled out on the main screen.
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.GlassStrong).padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.NoAdultContent, null, tint = C.Text)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("Adult websites", color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Blocked in every browser", color = C.Muted, fontSize = 13.sp)
+                    }
+                    Switch(checked = state.blockAdult, onCheckedChange = { on ->
+                        if (!Store.setToggle(on) { s, v -> s.copy(blockAdult = v) }) toast(context, LOCKED_MSG)
+                    })
                 }
                 for (site in PRESET_SITES) QuickSite(Icons.Rounded.Language, site, "Every page of the site", added = state.rules.any { it.isSite && it.target == site }) { onDone(site) }
             }
-            Text("Or type any website", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+            Text("Want to add more?", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 22.dp))
+            Text("Add any website that distracts you.", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
             OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("reddit.com", color = C.Muted) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
             PrimaryButton("Next", Modifier.fillMaxWidth().padding(top = 14.dp), enabled = domain != null) { domain?.let(onDone) }
         }
@@ -515,10 +524,10 @@ private fun SiteSheet(onDismiss: () -> Unit, onDone: (String) -> Unit) {
 @Composable
 private fun QuickSite(icon: ImageVector, title: String, subtitle: String, added: Boolean, onAdd: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Glass).clickable(enabled = !added, role = Role.Button, onClick = onAdd).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.GlassStrong).clickable(enabled = !added, role = Role.Button, onClick = onAdd).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTile(icon, if (added) C.Muted else C.Accent, 38)
+        Icon(icon, null, tint = if (added) C.Muted else C.Text)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = C.Muted, fontSize = 13.sp)
@@ -550,7 +559,7 @@ private fun AppPicker(onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Text("Choose an app", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
+            Text("Choose an app", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             SearchField(query, { query = it }, "Search apps", Modifier.padding(top = 14.dp, bottom = 8.dp))
             val list = apps
             if (list == null) Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

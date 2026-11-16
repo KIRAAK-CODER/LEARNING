@@ -71,7 +71,7 @@ class BlockOverlay(private val service: AccessibilityService) {
     private fun build(v: Verdict, onPrimary: () -> Unit, onOpenSubTube: (() -> Unit)?): View {
         val root = FrameLayout(service).apply {
             // Opaque, so nothing of the blocked page shows through; every touch stops here.
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF1A1508.toInt(), 0xFF070707.toInt(), 0xFF070707.toInt()))
+            setBackgroundColor(0xFF0F0F0F.toInt())
             isClickable = true
             setPadding(dp(28), dp(64), dp(28), dp(56))
         }
@@ -81,25 +81,25 @@ class BlockOverlay(private val service: AccessibilityService) {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val danger = v.kind != Kind.TEST
-        val tint = if (danger) 0xFFDDBD72.toInt() else 0xFF86C7A0.toInt()
+        val tint = if (danger) 0xFFF1F1F1.toInt() else 0xFF3DBE6B.toInt()
         center.addView(ImageView(service).apply {
             setImageResource(R.drawable.ic_lock)
             setColorFilter(tint)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor((tint and 0x00FFFFFF) or 0x24000000) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF2A2A2A.toInt()) }
             setPadding(dp(22), dp(22), dp(22), dp(22))
         }, LinearLayout.LayoutParams(dp(84), dp(84)))
-        center.addView(text(if (danger) "Keep your promise" else "The blocker is working", 28f, 0xFFF6F1E7.toInt()).apply { setPadding(0, dp(28), 0, 0); typeface = Typeface.SERIF })
-        center.addView(text(if (danger) "${v.what} is blocked" else v.what, 17f, 0xFFF6F1E7.toInt()).apply { setPadding(0, dp(12), 0, 0) })
-        center.addView(text(v.reason, 15f, 0xFF9C968B.toInt()).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
+        center.addView(text(if (danger) "Keep your promise" else "The blocker is working", 26f, 0xFFF1F1F1.toInt()).apply { setPadding(0, dp(28), 0, 0); typeface = Typeface.DEFAULT_BOLD })
+        center.addView(text(if (danger) "${v.what} is blocked" else v.what, 17f, 0xFFF1F1F1.toInt()).apply { setPadding(0, dp(12), 0, 0) })
+        center.addView(text(v.reason, 15f, 0xFFA6A6A6.toInt()).apply { setPadding(0, dp(6), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
         root.addView(center, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
         val bottom = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        bottom.addView(text(primaryLabel(v.kind), 16f, 0xFF1A1305.toInt(), bold = true).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFEFD794.toInt(), 0xFFC9A24B.toInt())).apply { cornerRadius = dp(16).toFloat() }
+        bottom.addView(text(primaryLabel(v.kind), 16f, 0xFF0F0F0F.toInt(), bold = true).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(0xFFF1F1F1.toInt()) }
             setPadding(0, dp(16), 0, dp(16))
             setOnClickListener { onPrimary() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        if (onOpenSubTube != null) bottom.addView(text("Open SubTube instead", 15f, 0xFF9C968B.toInt()).apply {
+        if (onOpenSubTube != null) bottom.addView(text("Open My Tube instead", 15f, 0xFFA6A6A6.toInt()).apply {
             setPadding(0, dp(16), 0, dp(8))
             setOnClickListener { onOpenSubTube() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))

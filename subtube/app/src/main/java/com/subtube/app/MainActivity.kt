@@ -7,7 +7,6 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -29,28 +27,29 @@ import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.subtube.app.ui.AppBackground
-import com.subtube.app.ui.glassBorder
 import com.subtube.app.ui.BlockingScreen
 import com.subtube.app.ui.C
+import com.subtube.app.ui.ChannelScreen
 import com.subtube.app.ui.ChannelsScreen
+import com.subtube.app.ui.PlaylistScreen
 import com.subtube.app.ui.HabitsScreen
 import com.subtube.app.ui.PlayerScreen
 import com.subtube.app.ui.SubTubeScreen
@@ -99,29 +98,54 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun App(tab: Int, setTab: (Int) -> Unit) {
+    // What is open on top of the tabs, from the outside in: a channel, one of its playlists, a video.
     var playing by remember { mutableStateOf<Video?>(null) }
     var playingShort by remember { mutableStateOf(false) }
+    var queue by remember { mutableStateOf<List<Video>>(emptyList()) }
+    var channel by remember { mutableStateOf<Channel?>(null) }
+    var playlist by remember { mutableStateOf<Playlist?>(null) }
     var managing by remember { mutableStateOf(false) }
+
+    fun play(v: Video, short: Boolean, from: List<Video>) {
+        playingShort = short
+        queue = from
+        playing = v
+    }
+    fun openChannel(id: String) {
+        Store.state.channels.firstOrNull { it.id == id }?.let { playlist = null; channel = it }
+    }
 
     AppBackground {
         val video = playing
+        val ch = channel
+        val pl = playlist
         when {
-            video != null -> PlayerScreen(video, playingShort) { playing = null }
-            managing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ChannelsScreen { managing = false } }
+            video != null -> key(video.id) {
+                PlayerScreen(
+                    video, playingShort, queue,
+                    onPlayOther = { play(it, false, queue) },
+                    onChannel = { playing = null; openChannel(video.channelId) },
+                    onBack = { playing = null },
+                )
+            }
+            ch != null && pl != null -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) {
+                PlaylistScreen(ch, pl, onBack = { playlist = null }, onPlay = { v, all -> play(v, false, all) })
+            }
+            ch != null -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) {
+                ChannelScreen(ch, onBack = { channel = null }, onPlay = ::play, onPlaylist = { playlist = it })
+            }
+            managing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ChannelsScreen(onBack = { managing = false }, onChannel = { openChannel(it.id) }) }
             else -> Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
-                        0 -> SubTubeScreen(onPlay = { v, short -> playingShort = short; playing = v }, onManage = { managing = true })
+                        0 -> SubTubeScreen(onPlay = { v, short -> play(v, short, emptyList()) }, onManage = { managing = true }, onChannel = ::openChannel)
                         1 -> BlockingScreen()
                         else -> HabitsScreen()
                     }
                 }
-                val shape = RoundedCornerShape(30.dp)
-                Row(
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp).fillMaxWidth().height(60.dp)
-                        .clip(shape).background(Color(0xF20F0E0C)).border(1.dp, glassBorder, shape).padding(6.dp),
-                ) {
-                    NavItem("Videos", if (tab == 0) Icons.Rounded.SmartDisplay else Icons.Outlined.SmartDisplay, tab == 0, Modifier.weight(1f)) { setTab(0) }
+                HorizontalDivider(color = C.Outline)
+                Row(Modifier.fillMaxWidth().height(60.dp)) {
+                    NavItem("Home", if (tab == 0) Icons.Rounded.SmartDisplay else Icons.Outlined.SmartDisplay, tab == 0, Modifier.weight(1f)) { setTab(0) }
                     NavItem("Blocking", if (tab == 1) Icons.Rounded.Shield else Icons.Outlined.Shield, tab == 1, Modifier.weight(1f)) { setTab(1) }
                     NavItem("Habits", if (tab == 2) Icons.Rounded.TaskAlt else Icons.Outlined.TaskAlt, tab == 2, Modifier.weight(1f)) { setTab(2) }
                 }
@@ -133,12 +157,11 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
 @Composable
 private fun NavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val color = if (selected) C.Text else C.Muted
-    Row(
-        modifier.fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(if (selected) C.Accent.copy(alpha = 0.14f) else Color.Transparent)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier.fillMaxHeight().selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = if (selected) C.Accent else C.Muted, modifier = Modifier.size(20.dp))
-        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp), maxLines = 1)
+        Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))
+        Text(label, color = color, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 3.dp), maxLines = 1)
     }
 }

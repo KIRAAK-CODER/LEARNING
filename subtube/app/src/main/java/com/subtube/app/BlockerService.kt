@@ -323,7 +323,7 @@ class BlockerService : AccessibilityService() {
             for (i in 0 until n.childCount) runCatching { n.getChild(i) }.getOrNull()?.let(queue::add)
         }
         val text = seen.toString().lowercase()
-        return (text.contains("subtube") && TAMPER_WORDS.any(text::contains)) || CLOCK_WORDS.any(text::contains)
+        return (text.contains("my tube") && TAMPER_WORDS.any(text::contains)) || CLOCK_WORDS.any(text::contains)
     }
 
     companion object {
@@ -368,7 +368,7 @@ class BlockerService : AccessibilityService() {
         private val ADDRESS_HINTS = listOf("url", "address", "omnibox", "omnibar", "location_bar", "browser_title", "browser_text", "toolbar_title")
 
         private val TAMPER_WORDS = listOf(
-            "uninstall", "force stop", "deactivate", "use subtube", "stop subtube", "turn off", "clear storage", "clear data", "remove",
+            "uninstall", "force stop", "deactivate", "use my tube", "stop my tube", "turn off", "clear storage", "clear data", "remove",
             "अनइंस्टॉल", "ज़बरदस्ती रोकें", "बंद करें", "डेटा मिटाएं",
         )
         private val CLOCK_WORDS = listOf("set time automatically", "automatic date", "use network-provided time", "set date")

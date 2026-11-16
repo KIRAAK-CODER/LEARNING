@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">SubTube</string>
-    <string name="accessibility_desc">SubTube uses this service to see which app or website is on screen, so it can block the apps, websites, Shorts and Reels you chose. Nothing leaves your phone.</string>
-    <string name="admin_desc">Stops SubTube from being uninstalled while Strict Lock is running.</string>
+    <string name="app_name">My Tube</string>
+    <string name="accessibility_desc">My Tube uses this service to see which app or website is on screen, so it can block the apps, websites, Shorts and Reels you chose. Nothing leaves your phone.</string>
+    <string name="admin_desc">Stops My Tube from being uninstalled while Strict Lock is running.</string>
 </resources>

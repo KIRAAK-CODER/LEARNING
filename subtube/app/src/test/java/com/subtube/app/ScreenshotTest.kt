@@ -95,6 +95,10 @@ class ScreenshotTest {
         shot("5-shorts")
         compose.onNodeWithText("Channels").performClick()
         shot("6-channels")
+        compose.onNodeWithText("@VenomsTech").performClick()
+        shot("9-channel-page")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Blocking").performClick()
         shot("2-blocking-top")

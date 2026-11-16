@@ -44,6 +44,9 @@ data class Video(
     val publishedAt: Long,
 )
 
+/** A playlist on a channel. Fetched when its channel page is opened; not stored. */
+data class Playlist(val id: String, val title: String, val thumb: String, val count: String)
+
 enum class Mode { BLOCK, LIMIT, SCHEDULE }
 
 data class Rule(
@@ -356,7 +359,7 @@ object Store {
 
     /** Why this rule blocks right now, or null if it currently allows access. */
     fun blockReason(rule: Rule): String? = when (rule.mode) {
-        Mode.BLOCK -> "You blocked this in SubTube."
+        Mode.BLOCK -> "You blocked this in My Tube."
         Mode.LIMIT ->
             if (usedSeconds(rule.id) >= rule.limitMin * 60) "You have used today's ${fmtMinutes(rule.limitMin)}. It opens again tomorrow." else null
         Mode.SCHEDULE -> {

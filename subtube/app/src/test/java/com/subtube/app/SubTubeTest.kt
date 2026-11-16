@@ -67,7 +67,7 @@ class LogicTest {
         Store.update { it.copy(safeSearch = true) }
         val s = Store.state
         fun blocked(url: String) = Blocker.forUrl(url, s).verdict
-        assertEquals(Verdict("This search", "Safe Search is on in SubTube.", Kind.SITE), blocked("google.com/search?q=porn+videos&sca_esv=1"))
+        assertEquals(Verdict("This search", "Safe Search is on in My Tube.", Kind.SITE), blocked("google.com/search?q=porn+videos&sca_esv=1"))
         for (url in listOf(
             "https://www.google.co.in/search?q=sexy%20video", "bing.com/images/search?q=nude+pics", "duckduckgo.com/?q=xxx+hd",
             "m.youtube.com/results?search_query=hot+bhabhi", "example.com/find?q=bestpornvideos", "reddit.com/search/?q=nsfw",
@@ -152,15 +152,15 @@ class LogicTest {
         fun screen(vararg texts: String) = node("android.widget.FrameLayout", null, 0, null, *texts.map { node(tv, it, 100) }.toTypedArray())
 
         // App info, the uninstall dialog, the accessibility switch, device admin, and the clock.
-        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Uninstall", "Force stop")))
-        assertTrue(service.tampersWithStrictLock("com.google.android.packageinstaller", screen("SubTube", "Do you want to uninstall this app?")))
-        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Use SubTube")))
-        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Deactivate this device admin app")))
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("My Tube", "Uninstall", "Force stop")))
+        assertTrue(service.tampersWithStrictLock("com.google.android.packageinstaller", screen("My Tube", "Do you want to uninstall this app?")))
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("My Tube", "Use My Tube")))
+        assertTrue(service.tampersWithStrictLock("com.android.settings", screen("My Tube", "Deactivate this device admin app")))
         assertTrue(service.tampersWithStrictLock("com.android.settings", screen("Date & time", "Set time automatically")))
         // Ordinary settings screens and other apps are left alone.
         assertFalse(service.tampersWithStrictLock("com.android.settings", screen("Wi-Fi", "Bluetooth", "Display")))
-        assertFalse(service.tampersWithStrictLock("com.android.settings", screen("SubTube", "Notifications")))
-        assertFalse(service.tampersWithStrictLock("com.whatsapp", screen("SubTube", "Uninstall")))
+        assertFalse(service.tampersWithStrictLock("com.android.settings", screen("My Tube", "Notifications")))
+        assertFalse(service.tampersWithStrictLock("com.whatsapp", screen("My Tube", "Uninstall")))
     }
 
     @Test
@@ -235,7 +235,7 @@ class LogicTest {
         Store.update { it.copy(blockShorts = true, blockAdult = true) }
         val s = Store.state
 
-        assertEquals(Verdict("Instagram", "You blocked this in SubTube.", Kind.APP), Blocker.forApp("com.instagram.android", s))
+        assertEquals(Verdict("Instagram", "You blocked this in My Tube.", Kind.APP), Blocker.forApp("com.instagram.android", s))
         assertNull(Blocker.forApp("com.whatsapp", s))
 
         assertEquals(Kind.SITE, Blocker.forUrl("https://old.reddit.com/r/all", s).verdict?.kind)
@@ -281,12 +281,12 @@ class LogicTest {
         service = org.robolectric.Robolectric.setupService(BlockerService::class.java)
         val actions = org.robolectric.Shadows.shadowOf(service).globalActionsPerformed
 
-        service.apply(Verdict("Instagram", "You blocked this in SubTube.", Kind.APP))
+        service.apply(Verdict("Instagram", "You blocked this in My Tube.", Kind.APP))
         assertTrue(overlayTexts().containsAll(listOf("Keep your promise", "Instagram is blocked", "Close app")))
         tapOverlay("Close app")
         assertEquals(listOf(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME), actions.toList())
 
-        service.apply(Verdict("reddit.com", "You blocked this in SubTube.", Kind.SITE))
+        service.apply(Verdict("reddit.com", "You blocked this in My Tube.", Kind.SITE))
         assertTrue(overlayTexts().containsAll(listOf("Keep your promise", "reddit.com is blocked", "Close tab")))
         assertFalse("only one cover at a time", overlayTexts().contains("Close app"))
         tapOverlay("Close tab")
@@ -431,6 +431,15 @@ class LogicTest {
         assertTrue(shorts.isNotEmpty())
         assertTrue(shorts.all { it.channelId in setOf(found[0].id, byHandle.id) && it.title.isNotBlank() && it.thumb.startsWith("https://") })
         assertTrue(shorts.map { it.id }.intersect(videos.map { it.id }.toSet()).isEmpty())
+
+        // A channel's playlists, and the videos inside one, for following a series.
+        val playlists = YouTubeRepo.playlists(byHandle)
+        println("playlists -> ${playlists.size}: " + playlists.take(2))
+        assertTrue(playlists.size >= 3)
+        assertTrue(playlists.all { it.id.isNotBlank() && it.title.isNotBlank() && it.thumb.startsWith("https://") })
+        val inside = YouTubeRepo.playlistVideos(playlists[0], byHandle)
+        println("playlist videos -> ${inside.size}: " + inside.take(2).map { it.title })
+        assertTrue(inside.isNotEmpty() && inside.all { it.id.isNotBlank() && it.title.isNotBlank() })
     }
 }
 
@@ -503,11 +512,11 @@ class UiTest {
         val today = java.time.LocalDate.now()
         val h = Habit(name = "Read", target = "20 pages", days = (1..7).toSet(), createdDay = today.minusDays(10).toEpochDay())
         Store.saveHabit(h)
-        compose.onNodeWithText("0/1").assertIsDisplayed()
+        compose.onAllNodesWithText("0/1")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Read")[0].performClick()
         compose.waitForIdle()
         assertTrue(Habits.done(Store.state, h, today))
-        compose.onNodeWithText("1/1").assertIsDisplayed()
+        compose.onAllNodesWithText("1/1")[0].assertIsDisplayed()
         compose.onNodeWithText("All done. Well kept.").assertIsDisplayed()
         compose.onNode(androidx.compose.ui.test.hasTestTag("habits-list")).performScrollToNode(androidx.compose.ui.test.hasText("By task"))
         compose.onNodeWithText("By task").assertIsDisplayed()

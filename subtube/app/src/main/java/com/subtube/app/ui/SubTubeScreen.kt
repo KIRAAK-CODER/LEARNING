@@ -119,7 +119,7 @@ fun Avatar(url: String, name: String, size: Int) {
 }
 
 @Composable
-fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit) {
+fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChannel: (String) -> Unit) {
     val state = Store.state
     var filter by remember { mutableStateOf<String?>(null) }
     var showShorts by rememberSaveable { mutableStateOf(false) }
@@ -132,7 +132,7 @@ fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenTitle("SubTube") {
+        ScreenTitle("My Tube") {
             if (state.channels.isNotEmpty()) TextButton(onClick = onManage, modifier = Modifier.padding(end = 8.dp)) {
                 Icon(Icons.Rounded.Subscriptions, null, Modifier.padding(end = 8.dp).size(18.dp), tint = C.Accent)
                 Text("Channels", color = C.Accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -143,7 +143,7 @@ fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(
                     Icons.Rounded.SmartDisplay, "Choose your channels",
-                    "SubTube shows videos from the channels you pick and nothing else. No recommendations, no endless feed.",
+                    "My Tube shows videos from the channels you pick and nothing else. No recommendations, no endless feed.",
                 ) { PrimaryButton("Add channels", onClick = onManage) }
             }
             return@Column
@@ -176,7 +176,7 @@ fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit) {
             } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 Feed.error?.let { msg -> item { ErrorCard(msg, Modifier.padding(horizontal = 16.dp)) } }
                 if (empty) item { Text("No videos yet. Pull down to refresh.", color = C.Muted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp)) }
-                items(list, key = { it.id }) { v -> VideoItem(v, avatars[v.channelId].orEmpty(), v.id in state.watched) { onPlay(v, false) } }
+                items(list, key = { it.id }) { v -> VideoItem(v, avatars[v.channelId].orEmpty(), v.id in state.watched, onChannel = { onChannel(v.channelId) }) { onPlay(v, false) } }
             }
         }
     }
@@ -219,14 +219,14 @@ private fun ChannelChip(name: String, channel: Channel?, selected: Boolean, onCl
         leadingIcon = channel?.let { { Avatar(it.avatar, it.name, 22) } },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = C.Glass, labelColor = C.Text,
-            selectedContainerColor = C.Accent, selectedLabelColor = C.OnAccent,
+            selectedContainerColor = C.Text, selectedLabelColor = C.OnAccent,
         ),
         border = null,
     )
 }
 
 @Composable
-private fun VideoItem(v: Video, avatar: String, watched: Boolean, onClick: () -> Unit) {
+private fun VideoItem(v: Video, avatar: String, watched: Boolean, onChannel: () -> Unit, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).alpha(if (watched) 0.55f else 1f)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(C.Glass)) {
             AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -234,7 +234,8 @@ private fun VideoItem(v: Video, avatar: String, watched: Boolean, onClick: () ->
             if (watched) Badge("Watched", Modifier.align(Alignment.TopStart))
         }
         Row(Modifier.padding(top = 12.dp)) {
-            Avatar(avatar, v.channelName, 36)
+            // The channel picture opens the channel's own page, as it does on YouTube.
+            Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Open ${v.channelName}", onClick = onChannel)) { Avatar(avatar, v.channelName, 36) }
             Column(Modifier.padding(start = 12.dp)) {
                 Text(v.title, color = C.Text, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -258,7 +259,7 @@ private fun Badge(text: String, modifier: Modifier) {
 fun TopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = C.Text) }
-        Text(title, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display, modifier = Modifier.padding(start = 4.dp))
+        Text(title, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
@@ -279,7 +280,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 }
 
 @Composable
-fun ChannelsScreen(onBack: () -> Unit) {
+fun ChannelsScreen(onBack: () -> Unit, onChannel: (Channel) -> Unit) {
     BackHandler(onBack = onBack)
     ticker.longValue
     val state = Store.state
@@ -352,9 +353,9 @@ fun ChannelsScreen(onBack: () -> Unit) {
                     ChannelRow(c) {
                         if (added) Icon(Icons.Rounded.Check, "Added", tint = C.Ok, modifier = Modifier.padding(end = 12.dp))
                         else FilledTonalButton(
-                            onClick = { keyboard?.hide(); adding = c }, shape = RoundedCornerShape(12.dp),
+                            onClick = { keyboard?.hide(); adding = c }, shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = C.Accent.copy(alpha = 0.2f), contentColor = C.Accent),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = C.Text, contentColor = C.OnAccent),
                         ) { Text("Add", fontWeight = FontWeight.SemiBold) }
                     }
                 }
@@ -362,7 +363,7 @@ fun ChannelsScreen(onBack: () -> Unit) {
             item { SectionTitle("Your channels · ${state.channels.size}", Modifier.padding(top = 24.dp, bottom = 4.dp, start = 4.dp)) }
             if (state.channels.isEmpty()) item { Text("You haven't added any channels yet.", color = C.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) }
             items(state.channels, key = { it.id }) { c ->
-                ChannelRow(c) {
+                ChannelRow(c, onClick = { onChannel(c) }) {
                     if (!locked) IconButton(onClick = { Store.removeChannel(c.id) }) { Icon(Icons.Rounded.Close, "Remove ${c.name}", tint = C.Muted) }
                 }
             }
@@ -411,9 +412,9 @@ private fun DurationOption(title: String, subtitle: String, onClick: () -> Unit)
 }
 
 @Composable
-private fun ChannelRow(c: Channel, trailing: @Composable () -> Unit) {
+private fun ChannelRow(c: Channel, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit) {
     Column {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(c.avatar, c.name, 44)
             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                 Text(c.name, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

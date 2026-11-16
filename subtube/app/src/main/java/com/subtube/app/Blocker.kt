@@ -9,12 +9,12 @@ data class Verdict(val what: String, val reason: String, val kind: Kind)
 object Blocker {
     const val YOUTUBE = "com.google.android.youtube"
     const val INSTAGRAM = "com.instagram.android"
-    private const val SWITCHED_OFF = "You switched this off in SubTube."
+    private const val SWITCHED_OFF = "You switched this off in My Tube."
 
     val SHORTS = Verdict("YouTube Shorts", SWITCHED_OFF, Kind.FEED)
     val REELS = Verdict("Instagram Reels", SWITCHED_OFF, Kind.FEED)
     /** A blocked search inside an app; in a browser the same verdict is used with [Kind.SITE]. */
-    val SEARCH = Verdict("This search", "Safe Search is on in SubTube.", Kind.FEED)
+    val SEARCH = Verdict("This search", "Safe Search is on in My Tube.", Kind.FEED)
 
     fun forApp(pkg: String, s: AppState): Verdict? {
         for (r in s.rules) {
@@ -57,7 +57,7 @@ object Blocker {
     /** Turns whatever the user typed ("https://www.Reddit.com/r/x") into a bare domain. */
     fun cleanDomain(input: String): String? = splitUrl(input)?.first
 
-    private const val ADULT_REASON = "Adult content is blocked in SubTube."
+    private const val ADULT_REASON = "Adult content is blocked in My Tube."
 
     /** A real address has a dotted host ending in letters; "9.30" or "v1.2" do not count. */
     private val HOST = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}$")

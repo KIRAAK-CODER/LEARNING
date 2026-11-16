@@ -144,13 +144,8 @@ object YouTubeRepo {
         return now - n * unit
     }
 
-    /**
-     * Latest uploads from the channel's Videos tab. Shorts live on a separate tab,
-     * so they never show up here.
-     */
-    private fun fetchVideos(ch: Channel): List<Video> {
-        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/videos")) ?: return emptyList()
-        val now = System.currentTimeMillis()
+    /** Every ordinary video listed on a page, in page order. Works for the Videos tab and for playlists. */
+    private fun parseVideos(data: JSONObject, ch: Channel, now: Long): List<Video> {
         val out = ArrayList<Video>()
 
         val lockups = ArrayList<JSONObject>()
@@ -172,21 +167,70 @@ object YouTubeRepo {
                 duration, published, parseAgo(published, now)))
         }
 
-        // Older page layout.
-        val renderers = ArrayList<JSONObject>()
-        collect(data, "videoRenderer", renderers)
-        for (r in renderers) {
-            val id = r.optString("videoId")
-            if (id.isEmpty()) continue
-            val published = text(r.opt("publishedTimeText"))
-            out.add(Video(id, text(r.opt("title")), ch.id, ch.name, "https://i.ytimg.com/vi/$id/mqdefault.jpg",
-                text(r.opt("lengthText")), published, parseAgo(published, now)))
+        // Older page layouts.
+        for (key in listOf("videoRenderer", "playlistVideoRenderer")) {
+            val renderers = ArrayList<JSONObject>()
+            collect(data, key, renderers)
+            for (r in renderers) {
+                val id = r.optString("videoId")
+                if (id.isEmpty()) continue
+                val published = text(r.opt("publishedTimeText"))
+                out.add(Video(id, text(r.opt("title")), ch.id, ch.name, "https://i.ytimg.com/vi/$id/mqdefault.jpg",
+                    text(r.opt("lengthText")), published, parseAgo(published, now)))
+            }
         }
+        return out.distinctBy { it.id }
+    }
+
+    /**
+     * Latest uploads from the channel's Videos tab. Shorts live on a separate tab,
+     * so they never show up here.
+     */
+    private fun fetchVideos(ch: Channel): List<Video> {
+        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/videos")) ?: return emptyList()
+        val out = parseVideos(data, ch, System.currentTimeMillis())
         // An empty page means YouTube changed its layout or blocked us; treat it as a failure
         // so the videos we already have are kept.
         if (out.isEmpty()) throw java.io.IOException("No videos found for ${ch.name}")
         // Keep page order as a tie-breaker: videos with the same "3 days ago" stay newest-first.
-        return out.distinctBy { it.id }.mapIndexed { i, v -> v.copy(publishedAt = v.publishedAt - i) }
+        return out.mapIndexed { i, v -> v.copy(publishedAt = v.publishedAt - i) }
+    }
+
+    private val playlistCache = HashMap<String, List<Playlist>>()
+    private val playlistVideoCache = HashMap<String, List<Video>>()
+
+    /** The playlists a channel has published, as shown on its Playlists tab. */
+    suspend fun playlists(ch: Channel): List<Playlist> = withContext(Dispatchers.IO) {
+        playlistCache[ch.id]?.let { return@withContext it }
+        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/playlists")) ?: return@withContext emptyList()
+        val tabs = ArrayList<JSONObject>()
+        collect(data, "tabRenderer", tabs)
+        // A channel with no Playlists tab is redirected to its Home tab.
+        if (tabs.none { it.optBoolean("selected") && it.optString("title") == "Playlists" }) return@withContext emptyList()
+        val lockups = ArrayList<JSONObject>()
+        collect(data, "lockupViewModel", lockups)
+        val found = lockups.mapNotNull { l ->
+            if (l.optString("contentType") != "LOCKUP_CONTENT_TYPE_PLAYLIST") return@mapNotNull null
+            val id = l.optString("contentId")
+            if (id.isEmpty()) return@mapNotNull null
+            val sources = l.path("contentImage", "collectionThumbnailViewModel", "primaryThumbnail", "thumbnailViewModel", "image", "sources") as? JSONArray
+            val thumb = sources?.optJSONObject(minOf(1, sources.length() - 1))?.optString("url").orEmpty()
+            val badges = ArrayList<JSONObject>()
+            collect(l.opt("contentImage"), "thumbnailBadgeViewModel", badges)
+            val count = badges.map { it.optString("text") }.firstOrNull { it.contains("video") || it.contains("lesson") || it.contains("episode") }.orEmpty()
+            Playlist(id, text(l.path("metadata", "lockupMetadataViewModel", "title")), thumb, count)
+        }.distinctBy { it.id }
+        playlistCache[ch.id] = found
+        found
+    }
+
+    /** The videos in a playlist, in playlist order (the first page YouTube serves, about 100). */
+    suspend fun playlistVideos(pl: Playlist, ch: Channel): List<Video> = withContext(Dispatchers.IO) {
+        playlistVideoCache[pl.id]?.let { return@withContext it }
+        val data = initialData(get("https://www.youtube.com/playlist?list=${pl.id}")) ?: return@withContext emptyList()
+        val found = parseVideos(data, ch, System.currentTimeMillis())
+        if (found.isNotEmpty()) playlistVideoCache[pl.id] = found
+        found
     }
 
     /**

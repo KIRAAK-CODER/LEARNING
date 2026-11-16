@@ -40,9 +40,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -51,27 +50,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Black and champagne gold: one warm accent on near-black, hairline borders, serif headings. */
+/** Flat dark: neutral greys, white for the main action, one blue accent for state and data. No gradients. */
 object C {
-    val Bg = Color(0xFF070707)
-    /** Solid surface for sheets and dialogs, which sit above everything. */
-    val Surface = Color(0xFF131211)
-    val SurfaceHigh = Color(0xFF1E1C19)
-    /** Panel: a faint warm wash over the black. */
-    val Glass = Color(0x0FFFF6E0)
-    val GlassStrong = Color(0x1CFFF6E0)
-    val Outline = Color(0x1FFFF6E0)
-    val Text = Color(0xFFF6F1E7)
-    val Muted = Color(0xFF9C968B)
-    val Accent = Color(0xFFDDBD72)
-    val AccentDeep = Color(0xFFB8913F)
-    val OnAccent = Color(0xFF1A1305)
-    val Danger = Color(0xFFE8695D)
-    val Ok = Color(0xFF86C7A0)
+    val Bg = Color(0xFF0F0F0F)
+    /** Sheets and dialogs. */
+    val Surface = Color(0xFF212121)
+    val SurfaceHigh = Color(0xFF303030)
+    /** Cards and fields on the page. */
+    val Glass = Color(0xFF1C1C1C)
+    val GlassStrong = Color(0xFF2A2A2A)
+    val Outline = Color(0xFF303030)
+    val Text = Color(0xFFF1F1F1)
+    val Muted = Color(0xFFA6A6A6)
+    val Accent = Color(0xFF4DA3FF)
+    val OnAccent = Color(0xFF0F0F0F)
+    val Danger = Color(0xFFFF5A52)
+    val Ok = Color(0xFF3DBE6B)
 }
 
-val goldFill = Brush.horizontalGradient(listOf(Color(0xFFEFD794), Color(0xFFC9A24B)))
-val Display = FontFamily.Serif
+val accentFill: Brush = SolidColor(C.Accent)
+val Display = FontFamily.Default
 
 /** Bumped every few seconds (and on resume) so countdowns and permission states redraw. */
 val ticker = mutableLongStateOf(0L)
@@ -81,79 +79,66 @@ fun SubTubeTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = C.Accent, onPrimary = C.OnAccent,
-            primaryContainer = Color(0xFF2B2310), onPrimaryContainer = Color(0xFFF3E3B5),
+            primaryContainer = Color(0xFF14324F), onPrimaryContainer = Color(0xFFD6E9FF),
             secondary = C.Accent, onSecondary = C.OnAccent,
-            secondaryContainer = Color(0xFF2B2310), onSecondaryContainer = Color(0xFFF3E3B5),
+            secondaryContainer = Color(0xFF2A2A2A), onSecondaryContainer = C.Text,
             background = C.Bg, onBackground = C.Text, surface = C.Bg, onSurface = C.Text,
             surfaceVariant = C.SurfaceHigh, onSurfaceVariant = C.Muted,
-            outline = Color(0xFF57514A), outlineVariant = C.Outline,
+            outline = Color(0xFF5A5A5A), outlineVariant = C.Outline,
             error = C.Danger, onError = Color(0xFF3A0A0A),
             surfaceContainerLowest = C.Bg, surfaceContainerLow = C.Surface, surfaceContainer = C.Surface,
             surfaceContainerHigh = C.SurfaceHigh, surfaceContainerHighest = C.SurfaceHigh,
         ),
         shapes = Shapes(
-            small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
-            large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp),
+            small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp),
+            large = RoundedCornerShape(16.dp), extraLarge = RoundedCornerShape(20.dp),
         ),
         content = content,
     )
 }
 
-val glassBorder = Brush.verticalGradient(listOf(Color(0x47DDBD72), Color(0x12FFF6E0)))
-
-/** Black backdrop with a soft gold glow from the top, like light falling on dark lacquer. */
 @Composable
 fun AppBackground(content: @Composable BoxScope.() -> Unit) {
-    Box(
-        Modifier.fillMaxSize().background(C.Bg).drawBehind {
-            fun glow(color: Color, x: Float, y: Float, r: Float) {
-                val c = Offset(size.width * x, size.height * y)
-                drawCircle(Brush.radialGradient(listOf(color, Color.Transparent), c, size.width * r), size.width * r, c)
-            }
-            glow(Color(0x2EDDBD72), 0.5f, -0.05f, 1.05f)
-            glow(Color(0x14DDBD72), 1.0f, 1.0f, 0.8f)
-        },
-        content = content,
-    )
+    Box(Modifier.fillMaxSize().background(C.Bg), content = content)
 }
 
 @Composable
 fun Card(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(modifier.fillMaxWidth().clip(shape).background(C.Glass).border(1.dp, glassBorder, shape).padding(padding), content = content)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Glass).padding(padding), content = content)
 }
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), modifier = modifier, color = C.Accent.copy(alpha = 0.75f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp)
+    Text(text, modifier = modifier, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
 fun ScreenTitle(title: String, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = C.Text, fontSize = 30.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
+        Text(title, Modifier.weight(1f), color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         actions()
     }
 }
 
+/** The one main action on a screen: a white pill. */
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(50)
     val fill = when {
-        !enabled -> Brush.horizontalGradient(listOf(C.SurfaceHigh, C.SurfaceHigh))
-        danger -> Brush.horizontalGradient(listOf(Color(0xFFF08A7E), C.Danger))
-        else -> goldFill
+        !enabled -> C.GlassStrong
+        danger -> C.Danger
+        else -> C.Text
     }
     Box(
-        modifier.heightIn(min = 52.dp).clip(shape).background(fill).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+        modifier.heightIn(min = 48.dp).clip(shape).background(fill).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (enabled) C.OnAccent else C.Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp) }
+    ) { Text(text, color = if (!enabled) C.Muted else if (danger) Color.White else C.OnAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable
 fun TonalButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, onClick: () -> Unit) {
     FilledTonalButton(
-        onClick = onClick, modifier = modifier.heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp),
+        onClick = onClick, modifier = modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(50),
         colors = ButtonDefaults.filledTonalButtonColors(containerColor = C.GlassStrong, contentColor = C.Text),
     ) {
         if (icon != null) Icon(icon, null, Modifier.padding(end = 8.dp).size(18.dp))
@@ -163,8 +148,8 @@ fun TonalButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? 
 
 /** Small rounded square holding an icon, used at the start of list rows. */
 @Composable
-fun IconTile(icon: ImageVector, tint: Color = C.Accent, size: Int = 40) {
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+fun IconTile(icon: ImageVector, tint: Color = C.Text, size: Int = 40) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(C.GlassStrong), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = tint, modifier = Modifier.size((size * 0.5f).dp))
     }
 }
@@ -184,7 +169,7 @@ fun Pill(text: String, color: Color) {
 fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconTile(icon, size = 64)
-        Text(title, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display, modifier = Modifier.padding(top = 20.dp))
+        Text(title, color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp))
         Text(body, color = C.Muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
         action()
     }
@@ -210,7 +195,7 @@ fun Dial(values: List<Int>, value: Int, modifier: Modifier = Modifier, onChange:
 
     BoxWithConstraints(modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
         val side = (maxWidth - itemWidth) / 2
-        Box(Modifier.size(itemWidth, 52.dp).clip(RoundedCornerShape(16.dp)).background(C.Accent.copy(alpha = 0.14f)).border(1.dp, C.Accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)))
+        Box(Modifier.size(itemWidth, 52.dp).clip(RoundedCornerShape(16.dp)).background(C.GlassStrong))
         LazyRow(
             state = state, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = side),
             flingBehavior = rememberSnapFlingBehavior(state), verticalAlignment = Alignment.CenterVertically,

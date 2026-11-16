@@ -203,7 +203,7 @@ private fun TodayCard(state: AppState, today: LocalDate) {
                 Text("$done/${due.size}", color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.padding(start = 16.dp)) {
-                Text("Today", color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
+                Text("Today", color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
                         due.isEmpty() -> "Nothing planned for today"
@@ -217,7 +217,7 @@ private fun TodayCard(state: AppState, today: LocalDate) {
         due.forEach { h ->
             val ticked = Habits.done(state, h, today)
             Row(
-                Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Glass)
+                Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.GlassStrong)
                     .clickable(role = Role.Checkbox) { Store.toggleHabit(h.id, today) }.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -235,7 +235,7 @@ private fun TodayCard(state: AppState, today: LocalDate) {
 private fun Tick(done: Boolean, size: Int, faint: Boolean = false) {
     Box(
         Modifier.size(size.dp).clip(CircleShape)
-            .then(if (done) Modifier.background(goldFill) else Modifier.border(1.5.dp, if (faint) C.Outline else C.Muted.copy(alpha = 0.7f), CircleShape)),
+            .then(if (done) Modifier.background(accentFill) else Modifier.border(1.5.dp, if (faint) C.Outline else C.Muted.copy(alpha = 0.7f), CircleShape)),
         contentAlignment = Alignment.Center,
     ) { if (done) Icon(Icons.Rounded.Check, null, tint = C.OnAccent, modifier = Modifier.size((size * 0.65f).dp)) }
 }
@@ -313,7 +313,7 @@ private fun StatTiles(state: AppState, days: List<LocalDate>, today: LocalDate) 
 @Composable
 private fun StatTile(value: String, label: String, modifier: Modifier) {
     Card(modifier, PaddingValues(horizontal = 14.dp, vertical = 14.dp)) {
-        Text(value, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display, maxLines = 1)
+        Text(value, color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Text(label, color = C.Muted, fontSize = 12.sp)
     }
 }
@@ -422,7 +422,7 @@ private fun HabitSheet(existing: Habit?, plan: HabitPlan, onClose: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.Surface) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
-            Text(if (existing == null) "New task" else "Edit task", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Medium, fontFamily = Display)
+            Text(if (existing == null) "New task" else "Edit task", color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Task") }, placeholder = { Text("Read", color = C.Muted) },
                 shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
@@ -437,7 +437,7 @@ private fun HabitSheet(existing: Habit?, plan: HabitPlan, onClose: () -> Unit) {
                     DAY_NAMES.forEachIndexed { i, label ->
                         val on = (i + 1) in days
                         Box(
-                            Modifier.size(42.dp).clip(CircleShape).then(if (on) Modifier.background(goldFill) else Modifier.border(1.dp, C.Outline, CircleShape))
+                            Modifier.size(42.dp).clip(CircleShape).then(if (on) Modifier.background(accentFill) else Modifier.border(1.dp, C.Outline, CircleShape))
                                 .selectable(selected = on, role = Role.Checkbox) { days = if (on) days - (i + 1) else days + (i + 1) },
                             contentAlignment = Alignment.Center,
                         ) { Text(label, color = if (on) C.OnAccent else C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
