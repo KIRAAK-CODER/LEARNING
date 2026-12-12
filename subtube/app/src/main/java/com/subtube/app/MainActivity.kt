@@ -51,6 +51,7 @@ import com.subtube.app.ui.ChannelScreen
 import com.subtube.app.ui.ChannelsScreen
 import com.subtube.app.ui.PlaylistScreen
 import com.subtube.app.ui.HabitsScreen
+import com.subtube.app.ui.ImportScreen
 import com.subtube.app.ui.PlayerScreen
 import com.subtube.app.ui.SubTubeScreen
 import com.subtube.app.ui.SubTubeTheme
@@ -105,6 +106,7 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
     var channel by remember { mutableStateOf<Channel?>(null) }
     var playlist by remember { mutableStateOf<Playlist?>(null) }
     var managing by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
 
     fun play(v: Video, short: Boolean, from: List<Video>) {
         playingShort = short
@@ -134,11 +136,17 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
             ch != null -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) {
                 ChannelScreen(ch, onBack = { channel = null }, onPlay = ::play, onPlaylist = { playlist = it })
             }
-            managing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ChannelsScreen(onBack = { managing = false }, onChannel = { openChannel(it.id) }) }
+            importing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) { ImportScreen(onBack = { importing = false }) }
+            managing -> Box(Modifier.statusBarsPadding().navigationBarsPadding()) {
+                ChannelsScreen(onBack = { managing = false }, onChannel = { openChannel(it.id) }, onImport = { importing = true })
+            }
             else -> Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Box(Modifier.weight(1f)) {
                     when (tab) {
-                        0 -> SubTubeScreen(onPlay = { v, short -> play(v, short, emptyList()) }, onManage = { managing = true }, onChannel = ::openChannel)
+                        0 -> SubTubeScreen(
+                            onPlay = { v, short -> play(v, short, emptyList()) }, onManage = { managing = true }, onChannel = ::openChannel,
+                            onImport = { importing = true }, onFixBlocker = { setTab(1) },
+                        )
                         1 -> BlockingScreen()
                         else -> HabitsScreen()
                     }

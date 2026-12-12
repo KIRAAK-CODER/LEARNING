@@ -18,7 +18,8 @@ import java.util.Locale
 import java.util.UUID
 
 const val DAY_MS = 24L * 60 * 60 * 1000
-const val MAX_STRICT_DAYS = 30
+/** Longest lock there is, for Strict Lock and for a single block: a year, never "forever". */
+const val MAX_STRICT_DAYS = 365
 const val CHANNEL_LOCK_DAYS = 30
 val PRESET_SITES = listOf("youtube.com", "instagram.com", "facebook.com")
 /** Once you start editing the channel list, it locks itself after this long. */
@@ -59,6 +60,8 @@ data class Rule(
     val limitMin: Int = 30,
     val startMin: Int = 22 * 60,
     val endMin: Int = 6 * 60,
+    /** Trusted-clock time until which this block can't be removed or loosened; 0 = not locked. */
+    val lockUntil: Long = 0,
 )
 
 enum class HabitPlan { WEEKLY, MONTHLY, CUSTOM }
@@ -200,7 +203,7 @@ object Store {
 
     fun startStrict(days: Int) {
         val until = TrustedClock.now() + days.coerceIn(1, MAX_STRICT_DAYS) * DAY_MS
-        // Can be extended while running, never shortened, never past 30 days from now.
+        // Can be extended while running, never shortened, never past a year from now.
         update { it.copy(strictUntil = maxOf(it.strictUntil, until)) }
     }
 
@@ -242,6 +245,15 @@ object Store {
         return true
     }
 
+    /** Adds many channels at once (an import). Returns how many were new. */
+    fun addChannels(list: List<Channel>): Int {
+        if (channelLockRemaining() > 0) return 0
+        val fresh = list.distinctBy { it.id }.filter { c -> state.channels.none { it.id == c.id } }.map { it.copy(expiresAt = 0) }
+        if (fresh.isEmpty()) return 0
+        update { touchEditWindow(it).let { s -> s.copy(channels = s.channels + fresh) } }
+        return fresh.size
+    }
+
     /** Drops temporary channels whose time is up. Runs regardless of the list lock. */
     fun purgeExpiredChannels() {
         val now = TrustedClock.now()
@@ -274,16 +286,36 @@ object Store {
 
     // ---- Rules ----
 
-    /** Adding is always allowed. Changing or deleting is refused during Strict Lock. */
+    /** Milliseconds this block stays locked; 0 = it can be changed. */
+    fun ruleLockRemaining(r: Rule): Long = if (r.lockUntil == 0L) 0 else (r.lockUntil - TrustedClock.now()).coerceAtLeast(0)
+
+    /** Trusted-clock end time for a lock of [days] starting now; 0 days = no lock. */
+    fun lockEnd(days: Int): Long = if (days <= 0) 0 else TrustedClock.now() + days.coerceAtMost(MAX_STRICT_DAYS) * DAY_MS
+
+    /** True while anything is locked: Strict Lock, or any single block. Settings that could switch My Tube off are covered then. */
+    fun guardActive(): Boolean = strictActive() || state.rules.any { ruleLockRemaining(it) > 0 }
+
+    /** Whether [r] may be changed or removed right now. */
+    fun ruleFrozen(r: Rule): Boolean = strictActive() || ruleLockRemaining(r) > 0
+
+    /**
+     * Adding is always allowed. A block under Strict Lock or its own lock can't be changed or removed;
+     * the only change it accepts is a longer lock.
+     */
     fun saveRule(rule: Rule): Boolean {
-        val exists = state.rules.any { it.id == rule.id }
-        if (exists && strictActive()) return false
-        update { s -> s.copy(rules = if (exists) s.rules.map { if (it.id == rule.id) rule else it } else s.rules + rule) }
+        val old = state.rules.firstOrNull { it.id == rule.id }
+        var r = rule.copy(lockUntil = rule.lockUntil.coerceAtMost(TrustedClock.now() + MAX_STRICT_DAYS * DAY_MS))
+        if (old != null && ruleFrozen(old)) {
+            if (r.copy(lockUntil = old.lockUntil) != old || r.lockUntil < old.lockUntil) return false
+        }
+        if (old != null && r.lockUntil < old.lockUntil && ruleLockRemaining(old) > 0) r = r.copy(lockUntil = old.lockUntil)
+        update { s -> s.copy(rules = if (old != null) s.rules.map { if (it.id == r.id) r else it } else s.rules + r) }
         return true
     }
 
     fun deleteRule(id: String): Boolean {
-        if (strictActive()) return false
+        val r = state.rules.firstOrNull { it.id == id } ?: return true
+        if (ruleFrozen(r)) return false
         update { s -> s.copy(rules = s.rules.filter { it.id != id }) }
         return true
     }
@@ -383,6 +415,7 @@ object Store {
         put("rules", JSONArray(s.rules.map {
             JSONObject().put("id", it.id).put("isSite", it.isSite).put("target", it.target).put("label", it.label)
                 .put("mode", it.mode.name).put("limitMin", it.limitMin).put("startMin", it.startMin).put("endMin", it.endMin)
+                .put("lockUntil", it.lockUntil)
         }))
         put("blockShorts", s.blockShorts)
         put("blockReels", s.blockReels)
@@ -423,6 +456,7 @@ object Store {
             Rule(
                 it.getString("id"), it.getBoolean("isSite"), it.getString("target"), it.getString("label"),
                 Mode.valueOf(it.getString("mode")), it.getInt("limitMin"), it.getInt("startMin"), it.getInt("endMin"),
+                it.optLong("lockUntil"),
             )
         },
         blockShorts = o.optBoolean("blockShorts"),
@@ -461,6 +495,8 @@ fun fmtRemaining(ms: Long): String {
     val h = (totalMin / 60) % 24
     val m = totalMin % 60
     return when {
+        d >= 60 -> "${d / 30} months" + when (d % 30) { 0L -> ""; 1L -> " 1 day"; else -> " ${d % 30} days" }
+        d >= 3 -> "$d days"
         d > 0 -> "${d}d ${h}h"
         h > 0 -> "${h}h ${m}m"
         else -> "${m.coerceAtLeast(1)}m"

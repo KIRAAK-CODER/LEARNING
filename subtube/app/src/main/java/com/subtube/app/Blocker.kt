@@ -18,11 +18,42 @@ object Blocker {
 
     fun forApp(pkg: String, s: AppState): Verdict? {
         for (r in s.rules) {
-            if (r.isSite || r.target != pkg) continue
-            Store.blockReason(r)?.let { return Verdict(r.label, it, Kind.APP) }
+            if (!coversApp(r, pkg)) continue
+            Store.blockReason(r)?.let { return Verdict(appLabel(r), it, Kind.APP) }
         }
         return null
     }
+
+    /**
+     * Blocking a website also blocks that website's own app, the way people expect "block YouTube"
+     * to work: youtube.com covers the YouTube app too.
+     */
+    val SITE_APPS: Map<String, List<String>> = mapOf(
+        "youtube.com" to listOf(YOUTUBE, "com.google.android.youtube.tv", "com.vanced.android.youtube", "app.revanced.android.youtube"),
+        "instagram.com" to listOf(INSTAGRAM, "com.instagram.lite", "com.instagram.barcelona"),
+        "facebook.com" to listOf("com.facebook.katana", "com.facebook.lite"),
+        "x.com" to listOf("com.twitter.android"),
+        "twitter.com" to listOf("com.twitter.android"),
+        "reddit.com" to listOf("com.reddit.frontpage"),
+        "snapchat.com" to listOf("com.snapchat.android"),
+        "tiktok.com" to listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+        "netflix.com" to listOf("com.netflix.mediaclient"),
+        "primevideo.com" to listOf("com.amazon.avod.thirdpartyclient"),
+        "hotstar.com" to listOf("in.startv.hotstar"),
+        "pinterest.com" to listOf("com.pinterest"),
+        "linkedin.com" to listOf("com.linkedin.android"),
+        "threads.net" to listOf("com.instagram.barcelona"),
+        "sharechat.com" to listOf("in.mohalla.sharechat"),
+        "mxplayer.in" to listOf("com.mxtech.videoplayer.ad"),
+        "telegram.org" to listOf("org.telegram.messenger"),
+        "discord.com" to listOf("com.discord"),
+    )
+
+    fun coversApp(r: Rule, pkg: String): Boolean =
+        if (r.isSite) SITE_APPS[r.target]?.contains(pkg) == true else r.target == pkg
+
+    private fun appLabel(r: Rule): String =
+        if (!r.isSite) r.label else r.target.substringBefore('.').replaceFirstChar { it.uppercase() }.let { if (it == "Youtube") "YouTube" else it }
 
     class UrlResult(val verdict: Verdict?, val rules: List<Rule>)
 

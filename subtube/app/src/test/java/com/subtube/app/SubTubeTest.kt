@@ -321,8 +321,8 @@ class LogicTest {
         val rule = Rule(isSite = true, target = "reddit.com", label = "reddit.com")
         assertTrue(Store.saveRule(rule))
         Store.setToggle(true) { s, v -> s.copy(blockShorts = v) }
-        Store.startStrict(99)
-        assertTrue(Store.strictRemaining() <= MAX_STRICT_DAYS * DAY_MS)
+        Store.startStrict(400)
+        assertTrue(Store.strictRemaining() <= 365 * DAY_MS)
         assertTrue(Store.strictActive())
         assertFalse(Store.deleteRule(rule.id))
         assertFalse(Store.saveRule(rule.copy(mode = Mode.LIMIT)))
@@ -331,11 +331,101 @@ class LogicTest {
         assertTrue(Store.setToggle(true) { s, v -> s.copy(blockReels = v) })
         assertEquals(2, Store.state.rules.size)
 
-        advance(29 * DAY_MS)
+        advance(364 * DAY_MS)
         assertTrue(Store.strictActive())
         advance(DAY_MS + 60_000)
         assertFalse(Store.strictActive())
         assertTrue(Store.deleteRule(rule.id))
+    }
+
+    @Test
+    fun blockingAWebsiteAlsoBlocksItsApp() {
+        val s = AppState(rules = listOf(Rule(isSite = true, target = "youtube.com", label = "youtube.com")))
+        val v = Blocker.forApp(Blocker.YOUTUBE, s)
+        assertNotNull(v)
+        assertEquals("YouTube", v!!.what)
+        assertEquals(Kind.APP, v.kind)
+        assertNull(Blocker.forApp("com.android.chrome", s))
+        assertNull(Blocker.forApp(Blocker.INSTAGRAM, s))
+        assertNotNull(Blocker.forApp("com.instagram.android", AppState(rules = listOf(Rule(isSite = true, target = "instagram.com", label = "instagram.com")))))
+    }
+
+    @Test
+    fun aSingleBlockCanBeLockedForSixMonths() {
+        val r = Rule(isSite = true, target = "youtube.com", label = "youtube.com")
+        assertTrue(Store.saveRule(r.copy(lockUntil = Store.lockEnd(180))))
+        val saved = Store.state.rules.single()
+        assertTrue(Store.ruleLockRemaining(saved) > 179 * DAY_MS)
+        assertTrue(Store.guardActive())
+        assertFalse(Store.strictActive())
+        // Can't be removed, loosened or have its lock shortened...
+        assertFalse(Store.deleteRule(r.id))
+        assertFalse(Store.saveRule(saved.copy(mode = Mode.LIMIT)))
+        assertFalse(Store.saveRule(saved.copy(lockUntil = Store.lockEnd(30))))
+        // ...but it can be locked for longer, never past a year.
+        assertTrue(Store.saveRule(saved.copy(lockUntil = Store.lockEnd(365))))
+        assertTrue(Store.saveRule(Store.state.rules.single().copy(lockUntil = Store.lockEnd(365) + 400 * DAY_MS)))
+        assertTrue(Store.ruleLockRemaining(Store.state.rules.single()) <= 365 * DAY_MS + 60_000)
+        // Other blocks stay free to change.
+        val other = Rule(isSite = true, target = "reddit.com", label = "reddit.com")
+        assertTrue(Store.saveRule(other))
+        assertTrue(Store.deleteRule(other.id))
+        // The lock survives a restart and ends on time.
+        Store.init(RuntimeEnvironment.getApplication())
+        assertTrue(Store.ruleLockRemaining(Store.state.rules.single()) > 364 * DAY_MS)
+        advance(366 * DAY_MS)
+        assertFalse(Store.guardActive())
+        assertTrue(Store.deleteRule(r.id))
+    }
+
+    @Test
+    fun importReadsScreenshotsListsAndTakeout() {
+        val shot = listOf(
+            "9:41", "Subscriptions", "All", "Most relevant", "Venom Tech", "Veritasium •", "New content", "1.2M subscribers",
+            "Kurzgesagt – In a Nutshell", "3 days ago", "84%", "Physics Wallah - Alakh Pandey", "Home", "Shorts", "You", "veritasium",
+        )
+        assertEquals(listOf("Venom Tech", "Veritasium", "Kurzgesagt – In a Nutshell", "Physics Wallah - Alakh Pandey"), Import.namesFromScreenshot(shot).map { it.query })
+        assertEquals(
+            listOf("Venom Tech", "@mkbhd", "https://youtube.com/@veritasium"),
+            Import.fromPaste("Venom Tech\n@mkbhd\n\n- https://youtube.com/@veritasium\nvenom tech").map { it.query },
+        )
+        val csv = "Channel Id,Channel Url,Channel Title\nUCBJycsmduvYEL83R_U4JriQ,http://www.youtube.com/channel/UCBJycsmduvYEL83R_U4JriQ,Marques Brownlee\n" +
+            "UCsXVk37bltHxD1rDPwtNM8Q,http://www.youtube.com/channel/UCsXVk37bltHxD1rDPwtNM8Q,\"Kurzgesagt, In a Nutshell\"\n"
+        val t = Import.fromTakeoutCsv(csv)
+        assertEquals(listOf("UCBJycsmduvYEL83R_U4JriQ", "UCsXVk37bltHxD1rDPwtNM8Q"), t.map { it.query })
+        assertEquals(listOf("Marques Brownlee", "Kurzgesagt, In a Nutshell"), t.map { it.label })
+        // The same file inside a Takeout zip.
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bytes).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("Takeout/YouTube and YouTube Music/subscriptions/subscriptions.csv"))
+            z.write(csv.toByteArray())
+            z.closeEntry()
+        }
+        assertEquals(2, Import.fromTakeout(java.io.ByteArrayInputStream(bytes.toByteArray()), isZip = true).size)
+        // Names read from a screenshot are checked against what YouTube found.
+        assertTrue(Import.sameName("Venom Tech", "Venom Tech"))
+        assertTrue(Import.sameName("Veritasiurn", "Veritasium"))
+        assertTrue(Import.sameName("@mkbhd", "mkbhd"))
+        assertFalse(Import.sameName("Venom Tech", "Tech Burner"))
+        // Adding many at once.
+        assertEquals(2, Store.addChannels(listOf(Channel("UC1", "A", "", ""), Channel("UC2", "B", "", ""), Channel("UC1", "A", "", ""))))
+        assertEquals(0, Store.addChannels(listOf(Channel("UC2", "B", "", ""))))
+        Store.lockChannels()
+        assertEquals(0, Store.addChannels(listOf(Channel("UC3", "C", "", ""))))
+    }
+
+    @Test
+    fun askSendsTheVideoOnceAndFindsTimestamps() {
+        val history = listOf(Ai.Message(true, "Summarize"), Ai.Message(false, "It is about X [1:05]."), Ai.Message(true, "More?"))
+        val body = Ai.body("abc123", history)
+        val contents = body.getJSONArray("contents")
+        assertEquals(3, contents.length())
+        val first = contents.getJSONObject(0).getJSONArray("parts")
+        assertEquals("https://www.youtube.com/watch?v=abc123", first.getJSONObject(0).getJSONObject("file_data").getString("file_uri"))
+        assertEquals("model", contents.getJSONObject(1).getString("role"))
+        assertEquals(1, contents.getJSONObject(2).getJSONArray("parts").length())
+        assertEquals(listOf(65, 3723), Ai.timestamps("see [1:05] and [1:02:03], not [99]").map { it.second })
+        assertEquals("Hello world", Ai.answer("""{"candidates":[{"content":{"parts":[{"text":"Hello "},{"text":"world"}]}}]}"""))
     }
 
     @Test
@@ -468,7 +558,7 @@ class UiTest {
         compose.onNodeWithText("Choose your channels").assertIsDisplayed()
         compose.onNodeWithText("Blocking").performClick()
         compose.onNodeWithText("Turn on the blocker").assertIsDisplayed()
-        scrollTo("Always blocked")
+        scrollTo("Always blocked · website and app")
         compose.onNodeWithText("reddit.com").performClick()
         tapInSheet("Daily limit")
         compose.onNodeWithText("Time allowed per day").assertExists()
@@ -492,13 +582,37 @@ class UiTest {
         compose.onNodeWithText("Start lock").performClick()
         compose.waitForIdle()
         assertTrue(Store.strictActive())
-        compose.onNodeWithText("7d 0h left").assertExists()
+        compose.onNodeWithText("7 days left").assertExists()
         scrollTo("Instagram")
         compose.onNodeWithText("Instagram").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Remove block").assertDoesNotExist()
+        compose.onNodeWithText("Extend lock").assertExists()
         assertEquals(1, Store.state.rules.size)
     }
+
+    @Test
+    fun lockOneBlockForSixMonthsFromTheEditor() {
+        Store.saveRule(Rule(isSite = true, target = "youtube.com", label = "youtube.com"))
+        compose.onNodeWithText("Blocking").performClick()
+        scrollTo("youtube.com")
+        compose.onNodeWithText("youtube.com").performClick()
+        tapInSheet("6 months")
+        compose.onNodeWithText("Locked until", substring = true).assertExists()
+        tapInSheet("Save")
+        compose.onNodeWithText("Lock it").performClick()
+        compose.waitForIdle()
+        val r = Store.state.rules.single()
+        assertTrue(Store.ruleLockRemaining(r) > 179 * DAY_MS)
+        assertFalse(Store.deleteRule(r.id))
+        compose.onNodeWithText("Locked · 6 months left").assertExists()
+        // Opening it again offers only a longer lock.
+        compose.onNodeWithText("youtube.com").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove block").assertDoesNotExist()
+        compose.onNodeWithText("Extend lock").assertExists()
+    }
+
 
     @Test
     fun habitsScreenAsksForAPlanThenTicksToday() {

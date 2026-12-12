@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToNode
 import org.junit.Rule as JRule
 import org.junit.Test
@@ -75,6 +76,7 @@ class ScreenshotTest {
                 lastRefresh = System.currentTimeMillis(),
                 rules = listOf(
                     Rule(isSite = false, target = "com.instagram.android", label = "Instagram", mode = Mode.LIMIT, limitMin = 30),
+                    Rule(isSite = true, target = "youtube.com", label = "youtube.com", lockUntil = TrustedClock.now() + 182 * DAY_MS),
                     Rule(isSite = true, target = "reddit.com", label = "reddit.com"),
                     Rule(isSite = false, target = "com.snapchat.android", label = "Snapchat", mode = Mode.SCHEDULE),
                 ),
@@ -95,6 +97,10 @@ class ScreenshotTest {
         shot("5-shorts")
         compose.onNodeWithText("Channels").performClick()
         shot("6-channels")
+        compose.onNodeWithText("Import all at once").performClick()
+        shot("10-import")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
         compose.onNodeWithText("@VenomsTech").performClick()
         shot("9-channel-page")
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }

@@ -109,9 +109,11 @@ object YouTubeRepo {
             q.startsWith("@") && !q.contains(' ') -> listOfNotNull(channelFromPage("https://www.youtube.com/$q"))
             else -> {
                 // sp=EgIQAg== restricts the search to channels.
-                val html = get("https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}&sp=EgIQAg%3D%3D")
+                val url = "https://www.youtube.com/results?search_query=${URLEncoder.encode(q, "UTF-8")}&sp=EgIQAg%3D%3D"
                 val found = ArrayList<JSONObject>()
-                collect(initialData(html), "channelRenderer", found)
+                collect(initialData(get(url)), "channelRenderer", found)
+                // YouTube now and then answers with an empty page; one more try usually gets the results.
+                if (found.isEmpty()) collect(initialData(get(url)), "channelRenderer", found)
                 found.mapNotNull { r ->
                     val id = r.optString("channelId")
                     if (id.isEmpty()) return@mapNotNull null
@@ -122,6 +124,22 @@ object YouTubeRepo {
                     Channel(id, text(r.opt("title")), fixUrl(avatar), handle)
                 }.distinctBy { it.id }.take(12)
             }
+        }
+    }
+
+    private val channelIdRegex = Regex("UC[\\w-]{22}")
+
+    /**
+     * Finds the channel for one line of an import: a channel id, a link, an @handle or a name.
+     * [fallbackName] is used when the channel's page can't be read but its id is known.
+     */
+    suspend fun resolve(entry: String, fallbackName: String = ""): Channel? = withContext(Dispatchers.IO) {
+        val e = entry.trim()
+        val id = channelIdRegex.find(e)?.value
+        when {
+            id != null && !e.contains("@") -> runCatching { channelFromPage("https://www.youtube.com/channel/$id") }.getOrNull()
+                ?: fallbackName.takeIf { it.isNotBlank() }?.let { Channel(id, it, "", "") }
+            else -> runCatching { searchChannels(e).firstOrNull() }.getOrNull()
         }
     }
 

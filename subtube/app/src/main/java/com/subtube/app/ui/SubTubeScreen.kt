@@ -119,8 +119,10 @@ fun Avatar(url: String, name: String, size: Int) {
 }
 
 @Composable
-fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChannel: (String) -> Unit) {
+fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChannel: (String) -> Unit, onImport: () -> Unit = {}, onFixBlocker: () -> Unit = {}) {
+    ticker.longValue
     val state = Store.state
+    val context = androidx.compose.ui.platform.LocalContext.current
     var filter by remember { mutableStateOf<String?>(null) }
     var showShorts by rememberSaveable { mutableStateOf(false) }
     if (filter != null && state.channels.none { it.id == filter }) filter = null
@@ -139,12 +141,32 @@ fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChan
             }
         }
 
+        // Blocks are set up but nothing enforces them: say so where it's seen every day.
+        val blocks = state.rules.isNotEmpty() || state.blockShorts || state.blockReels || state.blockAdult || state.safeSearch
+        if (blocks && !(com.subtube.app.BlockerService.isEnabled(context) && com.subtube.app.BlockerService.running)) Row(
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(C.Danger.copy(alpha = 0.14f)).clickable(onClick = onFixBlocker).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Lock, null, tint = C.Danger, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("Blocking is off", color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Android switched the blocker off. Tap to turn it back on.", color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            Text("Fix", color = C.Danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+
         if (state.channels.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(
                     Icons.Rounded.SmartDisplay, "Choose your channels",
                     "My Tube shows videos from the channels you pick and nothing else. No recommendations, no endless feed.",
-                ) { PrimaryButton("Add channels", onClick = onManage) }
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        PrimaryButton("Import my subscriptions", onClick = onImport)
+                        TextButton(onClick = onManage, modifier = Modifier.padding(top = 6.dp)) { Text("Add one by one", color = C.Muted) }
+                    }
+                }
             }
             return@Column
         }
@@ -280,7 +302,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 }
 
 @Composable
-fun ChannelsScreen(onBack: () -> Unit, onChannel: (Channel) -> Unit) {
+fun ChannelsScreen(onBack: () -> Unit, onChannel: (Channel) -> Unit, onImport: () -> Unit = {}) {
     BackHandler(onBack = onBack)
     ticker.longValue
     val state = Store.state
@@ -346,6 +368,20 @@ fun ChannelsScreen(onBack: () -> Unit, onChannel: (Channel) -> Unit) {
                 }
             }
             if (!locked) {
+                item {
+                    Row(
+                        Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Glass)
+                            .clickable(onClick = onImport).padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconTile(Icons.Rounded.Subscriptions, C.Accent)
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text("Import all at once", color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text("From screenshots, a pasted list or Google Takeout", color = C.Muted, fontSize = 13.sp)
+                        }
+                        Text("Import", color = C.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 item { SearchField(query, { query = it }, "Search by name, @handle or link", Modifier.padding(top = 16.dp), searching) { keyboard?.hide() } }
                 message?.let { m -> item { Text(m, color = C.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) } }
                 items(results, key = { "r" + it.id }) { c ->
@@ -412,7 +448,7 @@ private fun DurationOption(title: String, subtitle: String, onClick: () -> Unit)
 }
 
 @Composable
-private fun ChannelRow(c: Channel, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit) {
+internal fun ChannelRow(c: Channel, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Avatar(c.avatar, c.name, 44)

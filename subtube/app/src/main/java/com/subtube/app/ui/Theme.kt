@@ -180,7 +180,7 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
  * [onChange] fires as each value settles under the marker.
  */
 @Composable
-fun Dial(values: List<Int>, value: Int, modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
+fun Dial(values: List<Int>, value: Int, modifier: Modifier = Modifier, label: (Int) -> String = Int::toString, onChange: (Int) -> Unit) {
     val itemWidth = 56.dp
     val state = rememberLazyListState(initialFirstVisibleItemIndex = values.indexOf(value).coerceAtLeast(0))
     // With side padding of half the strip, item N sits under the marker when it is the first visible one.
@@ -204,7 +204,7 @@ fun Dial(values: List<Int>, value: Int, modifier: Modifier = Modifier, onChange:
                 val distance = kotlin.math.abs(i - centred)
                 Box(Modifier.width(itemWidth).height(64.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        v.toString(), color = if (distance == 0) C.Text else C.Muted.copy(alpha = (1f - distance * 0.22f).coerceAtLeast(0.25f)),
+                        label(v), color = if (distance == 0) C.Text else C.Muted.copy(alpha = (1f - distance * 0.22f).coerceAtLeast(0.25f)),
                         fontSize = if (distance == 0) 24.sp else 18.sp, fontWeight = if (distance == 0) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 }

@@ -49,7 +49,7 @@ class BlockerService : AccessibilityService() {
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
             if (!power.isInteractive) return
             // Count time against daily limits that still have time left.
-            val counted = Store.state.rules.filter { !it.isSite && it.target == foreground } + activeSiteRules
+            val counted = (Store.state.rules.filter { Blocker.coversApp(it, foreground) } + activeSiteRules).distinctBy { it.id }
             for (r in counted) if (r.mode == Mode.LIMIT && Store.blockReason(r) == null) Store.addUsage(r.id, 1)
             if (++ticks % 15 == 0) Store.flushUsage()
             // Re-check every second as well as on events: a limit can run out, a schedule can start,
@@ -140,8 +140,8 @@ class BlockerService : AccessibilityService() {
     private fun decide(pkg: String, root: AccessibilityNodeInfo): Verdict? {
         if (pkg == packageName) return null
         val s = Store.state
-        if (Store.strictActive() && tampersWithStrictLock(pkg, root)) {
-            return Verdict("This screen", "Strict Lock is on. It opens again when the lock ends.", Kind.SYSTEM)
+        if (Store.guardActive() && tampersWithStrictLock(pkg, root)) {
+            return Verdict("This screen", "Your lock is on. This opens again when the lock ends.", Kind.SYSTEM)
         }
         Blocker.forApp(pkg, s)?.let { return it }
         if (s.blockShorts && pkg == Blocker.YOUTUBE && anyVisible(root, pkg, SHORTS_IDS)) return Blocker.SHORTS

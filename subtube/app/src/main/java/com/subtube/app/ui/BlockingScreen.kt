@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package com.subtube.app.ui
 
@@ -78,6 +78,7 @@ import coil.compose.AsyncImage
 import com.subtube.app.AdminReceiver
 import com.subtube.app.Blocker
 import com.subtube.app.BlockerService
+import com.subtube.app.DAY_MS
 import com.subtube.app.MAX_STRICT_DAYS
 import com.subtube.app.Mode
 import com.subtube.app.PRESET_SITES
@@ -94,7 +95,18 @@ private const val LOCKED_MSG = "Strict Lock is on. You can add blocks, but not r
 
 private fun toast(c: Context, msg: String) = Toast.makeText(c, msg, Toast.LENGTH_LONG).show()
 
-private fun days(n: Int) = if (n == 1) "1 day" else "$n days"
+private fun days(n: Int) = when {
+    n == 1 -> "1 day"
+    n == 365 -> "1 year"
+    n >= 60 && n % 30 == 0 -> "${n / 30} months"
+    else -> "$n days"
+}
+
+/** Lock lengths offered for Strict Lock and for each block: up to a year, never forever. */
+private val LOCK_DAYS = (1..30).toList() + listOf(45, 60, 90, 120, 180, 270, 365)
+
+/** Quick lock choices in the block editor; -1 = type your own number of days. */
+private val LOCK_CHOICES = listOf(0 to "No lock", 1 to "1 day", 7 to "1 week", 30 to "1 month", 90 to "3 months", 180 to "6 months", 365 to "1 year", -1 to "Custom")
 
 @Composable
 fun BlockingScreen() {
@@ -152,7 +164,7 @@ fun BlockingScreen() {
 
         val sites = state.rules.filter { it.isSite }
         val apps = state.rules.filter { !it.isSite }
-        fun open(r: Rule) = if (strict) toast(context, LOCKED_MSG) else editing = r
+        fun open(r: Rule) { editing = r }
 
         item { SectionTitle("Websites", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
         if (sites.isNotEmpty()) item {
@@ -325,7 +337,7 @@ private fun StrictCard(strict: Boolean) {
             )
         } else {
             Text(days(n), color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp).align(Alignment.CenterHorizontally))
-            Dial((1..MAX_STRICT_DAYS).toList(), n, Modifier.padding(top = 8.dp, bottom = 12.dp)) { days = it.toFloat() }
+            Dial(LOCK_DAYS, n, Modifier.padding(top = 8.dp, bottom = 12.dp), label = ::dialLabel) { days = it.toFloat() }
             PrimaryButton("Start Strict Lock", Modifier.fillMaxWidth().padding(top = 4.dp)) { confirm = true }
         }
         HorizontalDivider(color = C.Outline, modifier = Modifier.padding(top = 16.dp))
@@ -341,7 +353,7 @@ private fun StrictCard(strict: Boolean) {
                             .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
                             .putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Stops My Tube from being uninstalled during Strict Lock.")
                     )
-                    strict -> toast(context, LOCKED_MSG)
+                    Store.guardActive() -> toast(context, "Something is locked. Uninstall protection stays on until the lock ends.")
                     else -> { dpm.removeActiveAdmin(admin); ticker.longValue++ }
                 }
             })
@@ -385,8 +397,14 @@ private fun TargetIcon(rule: Rule, size: Int = 40) {
     else IconTile(if (rule.isSite) Icons.Rounded.Language else Icons.Rounded.Apps, C.Muted, size)
 }
 
+private fun dialLabel(n: Int) = when {
+    n == 365 -> "1y"
+    n >= 60 && n % 30 == 0 -> "${n / 30}m"
+    else -> "$n"
+}
+
 private fun ruleSummary(r: Rule) = when (r.mode) {
-    Mode.BLOCK -> "Always blocked"
+    Mode.BLOCK -> if (r.isSite && Blocker.SITE_APPS.containsKey(r.target)) "Always blocked · website and app" else "Always blocked"
     Mode.LIMIT -> "${fmtMinutes(Store.usedSeconds(r.id) / 60)} of ${fmtMinutes(r.limitMin)} used today"
     Mode.SCHEDULE -> "Blocked ${fmtClock(r.startMin)} – ${fmtClock(r.endMin)}"
 }
@@ -399,6 +417,11 @@ private fun RuleRow(r: Rule, onClick: () -> Unit) {
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(r.label, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(ruleSummary(r), color = if (blockedNow && r.mode != Mode.BLOCK) C.Danger else C.Muted, fontSize = 13.sp)
+            val locked = Store.ruleLockRemaining(r)
+            if (locked > 0) Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Lock, null, tint = C.Danger, modifier = Modifier.size(13.dp))
+                Text("Locked · ${fmtRemaining(locked)} left", color = C.Danger, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+            }
             if (r.mode == Mode.LIMIT) LinearProgressIndicator(
                 progress = { (Store.usedSeconds(r.id) / (r.limitMin * 60f)).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp),
@@ -413,6 +436,20 @@ private fun RuleRow(r: Rule, onClick: () -> Unit) {
 private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
     val context = LocalContext.current
     var rule by remember { mutableStateOf(initial) }
+    // Under Strict Lock or its own lock a block can't be loosened; the only thing left to do is lock it longer.
+    val frozen = !isNew && Store.ruleFrozen(initial)
+    val lockedFor = Store.ruleLockRemaining(initial)
+    var lockChoice by remember { mutableStateOf(0) }
+    var customDays by remember { mutableStateOf("") }
+    var confirmLock by remember { mutableStateOf(false) }
+    val chosenDays = if (lockChoice == -1) (customDays.toIntOrNull() ?: 0).coerceIn(0, MAX_STRICT_DAYS) else lockChoice
+    val extends = chosenDays > 0 && chosenDays * DAY_MS > lockedFor
+
+    fun commit() {
+        val toSave = if (extends) rule.copy(lockUntil = Store.lockEnd(chosenDays)) else rule.copy(lockUntil = initial.lockUntil)
+        if (!Store.saveRule(toSave)) toast(context, LOCKED_MSG)
+        onClose()
+    }
 
     fun pickTime(current: Int, set: (Int) -> Unit) =
         TimePickerDialog(context, { _, h, m -> set(h * 60 + m) }, current / 60, current % 60, false).show()
@@ -427,11 +464,22 @@ private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
                 }
             }
 
+            if (frozen) Row(
+                Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(12.dp)).background(C.GlassStrong).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Lock, null, tint = C.Danger, modifier = Modifier.size(18.dp))
+                Text(
+                    (if (lockedFor > 0) "Locked for ${fmtRemaining(lockedFor)} more." else "Strict Lock is on.") + " You can't loosen or remove this block, only lock it for longer.",
+                    color = C.Text, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 10.dp),
+                )
+            }
+
             val modes = listOf(Mode.BLOCK to "Block", Mode.LIMIT to "Daily limit", Mode.SCHEDULE to "Schedule")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 20.dp)) {
                 modes.forEachIndexed { i, (mode, label) ->
                     SegmentedButton(
-                        selected = rule.mode == mode, onClick = { rule = rule.copy(mode = mode) },
+                        selected = rule.mode == mode, onClick = { rule = rule.copy(mode = mode) }, enabled = !frozen,
                         shape = SegmentedButtonDefaults.itemShape(i, modes.size), icon = {},
                         colors = SegmentedButtonDefaults.colors(
                             activeContainerColor = C.Text, activeContentColor = C.OnAccent,
@@ -450,26 +498,51 @@ private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
                             Text("Time allowed per day", color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
                             Text(fmtMinutes(rule.limitMin), color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Dial((5..180 step 5).toList(), rule.limitMin, Modifier.padding(vertical = 10.dp)) { rule = rule.copy(limitMin = it) }
+                        Dial((5..180 step 5).toList(), rule.limitMin, Modifier.padding(vertical = 10.dp)) { if (!frozen) rule = rule.copy(limitMin = it) }
                         Text("When the time is used up it stays blocked until midnight.", color = C.Muted, fontSize = 13.sp)
                     }
                     Mode.SCHEDULE -> {
                         Text("Blocked every day between", color = C.Muted, fontSize = 14.sp)
                         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TimeButton(fmtClock(rule.startMin), Modifier.weight(1f)) { pickTime(rule.startMin) { rule = rule.copy(startMin = it) } }
+                            TimeButton(fmtClock(rule.startMin), Modifier.weight(1f)) { if (!frozen) pickTime(rule.startMin) { rule = rule.copy(startMin = it) } }
                             Text("and", color = C.Muted, fontSize = 14.sp)
-                            TimeButton(fmtClock(rule.endMin), Modifier.weight(1f)) { pickTime(rule.endMin) { rule = rule.copy(endMin = it) } }
+                            TimeButton(fmtClock(rule.endMin), Modifier.weight(1f)) { if (!frozen) pickTime(rule.endMin) { rule = rule.copy(endMin = it) } }
                         }
                         if (rule.startMin == rule.endMin) Text("Start and end are the same, so this would never block.", color = C.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
                     }
                 }
             }
 
-            PrimaryButton(if (isNew) "Add block" else "Save", Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                if (!Store.saveRule(rule)) toast(context, LOCKED_MSG)
-                onClose()
+            // Lock: makes this one block impossible to remove or loosen for a while, up to a year.
+            Text(if (frozen) "Lock it for longer" else "Lock this block", color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            Text("Until the lock ends you can't remove or loosen it, or switch My Tube off.", color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+            // All choices visible at once, wrapping onto a second line.
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LOCK_CHOICES.filter { !frozen || it.first != 0 }.forEach { (d, label) ->
+                    val sel = lockChoice == d
+                    Text(
+                        label, color = if (sel) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) C.Text else C.GlassStrong)
+                            .clickable(role = Role.RadioButton) { lockChoice = d }.padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
             }
-            if (!isNew) TextButton(
+            if (lockChoice == -1) OutlinedTextField(
+                value = customDays, onValueChange = { v -> customDays = v.filter(Char::isDigit).take(3) }, singleLine = true,
+                label = { Text("Number of days (1 – $MAX_STRICT_DAYS)") }, shape = RoundedCornerShape(14.dp),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            )
+            if (chosenDays > 0) Text(
+                "Locked until ${java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(System.currentTimeMillis() + chosenDays * DAY_MS))}",
+                color = C.Danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp),
+            )
+
+            PrimaryButton(
+                when { frozen -> "Extend lock"; isNew -> "Add block"; else -> "Save" },
+                Modifier.fillMaxWidth().padding(top = 16.dp), enabled = !frozen || extends,
+            ) { if (extends) confirmLock = true else commit() }
+            if (!isNew && !frozen) TextButton(
                 onClick = {
                     if (!Store.deleteRule(rule.id)) toast(context, LOCKED_MSG)
                     onClose()
@@ -478,6 +551,20 @@ private fun RuleEditor(initial: Rule, isNew: Boolean, onClose: () -> Unit) {
             ) { Text("Remove block", color = C.Danger) }
         }
     }
+
+    if (confirmLock) AlertDialog(
+        onDismissRequest = { confirmLock = false },
+        containerColor = C.Surface,
+        title = { Text("Lock ${rule.label} for ${days(chosenDays)}?") },
+        text = {
+            Text(
+                "For ${days(chosenDays)} you won't be able to remove or loosen this block, uninstall My Tube, or switch it off in Accessibility settings. This can't be cancelled." +
+                    if (!(BlockerService.isEnabled(context) && BlockerService.running)) "\n\nThe blocker isn't running. Turn it on first, or nothing will be enforced." else ""
+            )
+        },
+        confirmButton = { TextButton(onClick = { confirmLock = false; commit() }) { Text("Lock it", color = C.Danger) } },
+        dismissButton = { TextButton(onClick = { confirmLock = false }) { Text("Cancel", color = C.Muted) } },
+    )
 }
 
 @Composable
