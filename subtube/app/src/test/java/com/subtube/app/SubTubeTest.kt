@@ -6,6 +6,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.runBlocking
@@ -530,6 +532,16 @@ class LogicTest {
         val inside = YouTubeRepo.playlistVideos(playlists[0], byHandle)
         println("playlist videos -> ${inside.size}: " + inside.take(2).map { it.title })
         assertTrue(inside.isNotEmpty() && inside.all { it.id.isNotBlank() && it.title.isNotBlank() })
+
+        // Courses (lesson series) live in their own tab; Shradha Khapra's Python course is one.
+        val shradha = Channel("UC1XBh-m27kkgwLAwu_SRJBg", "Shradha Khapra", "", "")
+        val sk = YouTubeRepo.playlists(shradha)
+        println("courses -> " + sk.map { (if (it.course) "C " else "P ") + it.title })
+        val python = sk.first { it.course && it.title.contains("Python") }
+        assertTrue(python.thumb.startsWith("https://"))
+        val lessons = YouTubeRepo.playlistVideos(python, shradha)
+        println("python lessons -> ${lessons.size}")
+        assertTrue(lessons.size > 5)
     }
 }
 
@@ -613,6 +625,19 @@ class UiTest {
         compose.onNodeWithText("Extend lock").assertExists()
     }
 
+
+    @Test
+    fun shortsOpenAsASwipeableList() {
+        val shorts = (1..3).map { Video("s$it", "Short number $it", "UC1", "Chan", "", "", "", 0) }
+        Store.update { AppState(channels = listOf(Channel("UC1", "Chan", "", "")), shorts = shorts, lastRefresh = System.currentTimeMillis()) }
+        compose.onNodeWithText("Shorts").performClick()
+        compose.onNodeWithText("Short number 2").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("2 of 3").assertExists()
+        compose.onNode(androidx.compose.ui.test.hasTestTag("shorts-pager")).performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        compose.onNodeWithText("3 of 3").assertIsDisplayed()
+    }
 
     @Test
     fun habitsScreenAsksForAPlanThenTicksToday() {

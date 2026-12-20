@@ -46,7 +46,8 @@ data class Video(
 )
 
 /** A playlist on a channel. Fetched when its channel page is opened; not stored. */
-data class Playlist(val id: String, val title: String, val thumb: String, val count: String)
+/** A playlist on a channel; [course] = one of YouTube's "Courses" (a lesson series). Fetched when the channel page opens; not stored. */
+data class Playlist(val id: String, val title: String, val thumb: String, val count: String, val course: Boolean = false)
 
 enum class Mode { BLOCK, LIMIT, SCHEDULE }
 

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NoAdultContent
@@ -143,6 +144,8 @@ fun BlockingScreen() {
             }
         }
 
+        if (enabled) item { KeepAliveCard() }
+
         item { StrictCard(strict) }
 
         item { SectionTitle("Quick blocks", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)) }
@@ -214,8 +217,6 @@ private fun openAppInfo(context: Context) = context.startActivity(
 @Composable
 private fun ActiveCard(count: Int) {
     val context = LocalContext.current
-    val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    val unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
     Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconTile(Icons.Rounded.Shield, C.Ok)
@@ -226,22 +227,6 @@ private fun ActiveCard(count: Int) {
         }
         TonalButton("Test the blocker", Modifier.fillMaxWidth().padding(top = 14.dp)) {
             BlockerService.instance?.showTest() ?: toast(context, "The blocker isn't running. Switch it off and on again in Accessibility settings.")
-        }
-        if (!unrestricted) {
-            HorizontalDivider(color = C.Outline, modifier = Modifier.padding(top = 14.dp))
-            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Keep it running", color = C.Text, fontSize = 15.sp)
-                    Text("Stops Android from closing the blocker to save battery", color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp)
-                }
-                TextButton(onClick = {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }.onFailure { openAppInfo(context) }
-                }) { Text("Allow") }
-            }
         }
     }
 }
@@ -261,6 +246,83 @@ private fun TroubleshootCard() {
         Text(if (pkg.isEmpty()) "None yet" else listOfNotNull(appName, pkg).joinToString(" · "), color = C.Text, fontSize = 14.sp)
         Text("Address read from it", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
         Text(BlockerService.lastAddress?.take(80) ?: "None — no address bar was found", color = C.Text, fontSize = 14.sp)
+    }
+}
+
+/** Known screens where phone makers hide "let this app run in the background". Tried in order. */
+private val AUTOSTART = listOf(
+    "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+    "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+    "com.oplus.safecenter" to "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+    "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+    "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+    "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+    "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+    "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+    "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity",
+    "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity",
+)
+
+private fun openAutostart(context: Context) {
+    for ((pkg, cls) in AUTOSTART) {
+        val i = Intent().setComponent(ComponentName(pkg, cls)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(i) }.isSuccess) return
+    }
+    openAppInfo(context)
+}
+
+/**
+ * Phones close apps in the background to save battery, and when they close My Tube, Android
+ * switches the blocker off. These are the switches that stop that.
+ */
+@Composable
+private fun KeepAliveCard() {
+    val context = LocalContext.current
+    val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val battery = power.isIgnoringBatteryOptimizations(context.packageName)
+    val notifyOk = android.os.Build.VERSION.SDK_INT < 33 ||
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ticker.longValue++ }
+    var expanded by remember { mutableStateOf(!battery || !notifyOk) }
+
+    Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Stop it turning off", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (battery && notifyOk) "Do steps 3 and 4 once, then it stays on" else "Your phone may switch the blocker off. Fix it here.",
+                    color = if (battery && notifyOk) C.Muted else C.Danger, fontSize = 13.sp, lineHeight = 18.sp,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.Muted)
+        }
+        if (expanded) {
+            KeepStep(1, "Allow the notification", "Keeps the blocker in the foreground", notifyOk) {
+                if (android.os.Build.VERSION.SDK_INT >= 33) askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            KeepStep(2, "Battery: Unrestricted", "Android won't close it to save battery", battery) {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure { openAppInfo(context) }
+            }
+            KeepStep(3, "Allow Auto-start / background activity", "Realme, Oppo, Vivo, Xiaomi: switch My Tube on in the list that opens", null) { openAutostart(context) }
+            KeepStep(4, "Lock it in Recents", "Open Recents, hold (or swipe down on) My Tube and tap the lock", null, null)
+        }
+    }
+}
+
+@Composable
+private fun KeepStep(n: Int, title: String, subtitle: String, done: Boolean?, onClick: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$n", color = C.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = C.Text, fontSize = 15.sp)
+            Text(subtitle, color = C.Muted, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        when {
+            done == true -> Icon(Icons.Rounded.Check, "Done", tint = C.Ok)
+            onClick != null -> TextButton(onClick = onClick) { Text("Open", color = C.Accent) }
+        }
     }
 }
 

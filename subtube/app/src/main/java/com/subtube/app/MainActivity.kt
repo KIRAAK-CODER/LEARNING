@@ -52,6 +52,7 @@ import com.subtube.app.ui.ChannelsScreen
 import com.subtube.app.ui.PlaylistScreen
 import com.subtube.app.ui.HabitsScreen
 import com.subtube.app.ui.ImportScreen
+import com.subtube.app.ui.ShortsScreen
 import com.subtube.app.ui.PlayerScreen
 import com.subtube.app.ui.SubTubeScreen
 import com.subtube.app.ui.SubTubeTheme
@@ -84,6 +85,19 @@ class MainActivity : ComponentActivity() {
             ticker.longValue++
             handler.postDelayed(this, 5000)
         }
+    }
+
+    // Leaving the app while a video plays keeps it going in a small floating window.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (com.subtube.app.ui.PlayerBus.playing && android.os.Build.VERSION.SDK_INT >= 26) runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build())
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        com.subtube.app.ui.PlayerBus.inPip = isInPictureInPictureMode
     }
 
     override fun onResume() {
@@ -122,6 +136,14 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
         val ch = channel
         val pl = playlist
         when {
+            video != null && playingShort -> Box(Modifier.fillMaxSize()) {
+                // Swipe through the Shorts of the list it was opened from (home, or one channel).
+                ShortsScreen(
+                    queue.ifEmpty { Store.state.shorts }, video,
+                    onChannel = { v -> playing = null; openChannel(v.channelId) },
+                    onBack = { playing = null },
+                )
+            }
             video != null -> key(video.id) {
                 PlayerScreen(
                     video, playingShort, queue,
@@ -146,6 +168,7 @@ private fun App(tab: Int, setTab: (Int) -> Unit) {
                         0 -> SubTubeScreen(
                             onPlay = { v, short -> play(v, short, emptyList()) }, onManage = { managing = true }, onChannel = ::openChannel,
                             onImport = { importing = true }, onFixBlocker = { setTab(1) },
+                            onShorts = { v, list -> play(v, true, list) },
                         )
                         1 -> BlockingScreen()
                         else -> HabitsScreen()

@@ -92,7 +92,7 @@ fun ChannelScreen(channel: Channel, onBack: () -> Unit, onPlay: (Video, Boolean,
             }
         }
         Row(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((i, label) in listOf("Videos", "Shorts", "Playlists").withIndex()) {
+            for ((i, label) in listOf("Videos", "Shorts", "Courses", "Playlists").withIndex()) {
                 Text(
                     label, color = if (tab == i) C.OnAccent else C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (tab == i) C.Text else C.GlassStrong)
@@ -114,17 +114,18 @@ fun ChannelScreen(channel: Channel, onBack: () -> Unit, onPlay: (Video, Boolean,
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(shorts, key = { it.id }) { v ->
-                    Box(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).background(C.Glass).clickable { onPlay(v, true, emptyList()) }) {
+                    Box(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).background(C.Glass).clickable { onPlay(v, true, shorts) }) {
                         AsyncImage(v.thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                 }
             }
             else -> {
-                val list = playlists
+                val wantCourses = tab == 2
+                val list = playlists?.filter { it.course == wantCourses }
                 when {
                     failed -> Note("Couldn't load the playlists. Check your connection and open the channel again.")
                     list == null -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp) }
-                    list.isEmpty() -> Note("This channel has no playlists.")
+                    list.isEmpty() -> Note(if (wantCourses) "This channel has no courses." else "This channel has no playlists.")
                     else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(list, key = { it.id }) { p ->
                             Row(Modifier.fillMaxWidth().clickable { onPlaylist(p) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -133,7 +134,7 @@ fun ChannelScreen(channel: Channel, onBack: () -> Unit, onPlay: (Video, Boolean,
                                 }
                                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                     Text(p.title, color = C.Text, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                    Text(p.count.ifEmpty { "Playlist" }, color = C.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                                    Text(p.count.ifEmpty { if (p.course) "Course" else "Playlist" }, color = C.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
                                 }
                             }
                         }

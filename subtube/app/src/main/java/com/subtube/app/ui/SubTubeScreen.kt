@@ -119,7 +119,7 @@ fun Avatar(url: String, name: String, size: Int) {
 }
 
 @Composable
-fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChannel: (String) -> Unit, onImport: () -> Unit = {}, onFixBlocker: () -> Unit = {}) {
+fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChannel: (String) -> Unit, onImport: () -> Unit = {}, onFixBlocker: () -> Unit = {}, onShorts: (Video, List<Video>) -> Unit = { v, _ -> onPlay(v, true) }) {
     ticker.longValue
     val state = Store.state
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -194,7 +194,7 @@ fun SubTubeScreen(onPlay: (Video, Boolean) -> Unit, onManage: () -> Unit, onChan
                 if (empty) item(span = { GridItemSpan(2) }) {
                     Text("Your channels haven't posted any Shorts. Pull down to check again.", color = C.Muted, fontSize = 15.sp, lineHeight = 22.sp)
                 }
-                items(list, key = { it.id }) { v -> ShortItem(v, v.id in state.watched) { onPlay(v, true) } }
+                items(list, key = { it.id }) { v -> ShortItem(v, v.id in state.watched) { onShorts(v, list) } }
             } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 Feed.error?.let { msg -> item { ErrorCard(msg, Modifier.padding(horizontal = 16.dp)) } }
                 if (empty) item { Text("No videos yet. Pull down to refresh.", color = C.Muted, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 20.dp)) }

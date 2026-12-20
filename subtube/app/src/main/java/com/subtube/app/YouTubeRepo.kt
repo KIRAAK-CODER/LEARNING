@@ -218,17 +218,36 @@ object YouTubeRepo {
     private val playlistVideoCache = HashMap<String, List<Video>>()
 
     /** The playlists a channel has published, as shown on its Playlists tab. */
+    /**
+     * A channel's playlists and courses. Courses (lesson series such as a full Python course) sit in
+     * their own tab on YouTube and some appear only there, so both tabs are read and merged.
+     */
     suspend fun playlists(ch: Channel): List<Playlist> = withContext(Dispatchers.IO) {
         playlistCache[ch.id]?.let { return@withContext it }
-        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/playlists")) ?: return@withContext emptyList()
+        val courses = runCatching { coursesTab(ch) }.getOrDefault(emptyList())
+        val lists = playlistsTab(ch)
+        val courseIds = courses.map { it.id }.toSet()
+        val found = (courses + lists.map { if (it.id in courseIds) it.copy(course = true) else it }).distinctBy { it.id }
+        playlistCache[ch.id] = found
+        found
+    }
+
+    private fun selectedTab(data: JSONObject, title: String): Boolean {
         val tabs = ArrayList<JSONObject>()
         collect(data, "tabRenderer", tabs)
+        return tabs.any { it.optBoolean("selected") && it.optString("title") == title }
+    }
+
+    private fun playlistsTab(ch: Channel): List<Playlist> {
+        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/playlists")) ?: return emptyList()
         // A channel with no Playlists tab is redirected to its Home tab.
-        if (tabs.none { it.optBoolean("selected") && it.optString("title") == "Playlists" }) return@withContext emptyList()
+        if (!selectedTab(data, "Playlists")) return emptyList()
         val lockups = ArrayList<JSONObject>()
         collect(data, "lockupViewModel", lockups)
-        val found = lockups.mapNotNull { l ->
-            if (l.optString("contentType") != "LOCKUP_CONTENT_TYPE_PLAYLIST") return@mapNotNull null
+        return lockups.mapNotNull { l ->
+            val type = l.optString("contentType")
+            val course = type == "LOCKUP_CONTENT_TYPE_COURSE"
+            if (type != "LOCKUP_CONTENT_TYPE_PLAYLIST" && !course) return@mapNotNull null
             val id = l.optString("contentId")
             if (id.isEmpty()) return@mapNotNull null
             val sources = l.path("contentImage", "collectionThumbnailViewModel", "primaryThumbnail", "thumbnailViewModel", "image", "sources") as? JSONArray
@@ -236,10 +255,22 @@ object YouTubeRepo {
             val badges = ArrayList<JSONObject>()
             collect(l.opt("contentImage"), "thumbnailBadgeViewModel", badges)
             val count = badges.map { it.optString("text") }.firstOrNull { it.contains("video") || it.contains("lesson") || it.contains("episode") }.orEmpty()
-            Playlist(id, text(l.path("metadata", "lockupMetadataViewModel", "title")), thumb, count)
+            Playlist(id, text(l.path("metadata", "lockupMetadataViewModel", "title")), thumb, count, course)
         }.distinctBy { it.id }
-        playlistCache[ch.id] = found
-        found
+    }
+
+    private fun coursesTab(ch: Channel): List<Playlist> {
+        val data = initialData(get("https://www.youtube.com/channel/${ch.id}/courses")) ?: return emptyList()
+        if (!selectedTab(data, "Courses")) return emptyList()
+        val found = ArrayList<JSONObject>()
+        collect(data, "playlistRenderer", found)
+        return found.mapNotNull { r ->
+            val id = r.optString("playlistId").ifEmpty { return@mapNotNull null }
+            val thumbs = (r.path("thumbnails", 0, "thumbnails") as? JSONArray)
+            val thumb = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+            val n = r.optString("videoCount")
+            Playlist(id, text(r.opt("title")), fixUrl(thumb), if (n.isNotEmpty()) "$n lessons" else text(r.opt("videoCountText")), course = true)
+        }.distinctBy { it.id }
     }
 
     /** The videos in a playlist, in playlist order (the first page YouTube serves, about 100). */

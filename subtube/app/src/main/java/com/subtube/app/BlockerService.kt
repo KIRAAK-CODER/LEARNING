@@ -46,6 +46,17 @@ class BlockerService : AccessibilityService() {
     private val tick = object : Runnable {
         override fun run() {
             handler.postDelayed(this, 1000)
+            // Anything that escapes here would crash the service, and Android switches a crashing
+            // accessibility service off. That was the "it turns itself off" problem; never let it out.
+            try {
+                tickOnce()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun tickOnce() {
+        run {
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
             if (!power.isInteractive) return
             // Count time against daily limits that still have time left.
@@ -75,6 +86,30 @@ class BlockerService : AccessibilityService() {
         }.getOrDefault(emptySet())
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, 1000)
+        runCatching { goForeground() }
+    }
+
+    /** The ongoing notification: makes Android treat the blocker as in use, so it isn't killed to save memory or battery. */
+    private fun goForeground() {
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(
+            android.app.NotificationChannel("blocker", "Blocker running", android.app.NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Keeps My Tube's blocks working. You can hide this in the phone's notification settings."
+                setShowBadge(false)
+            }
+        )
+        val open = android.app.PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = android.app.Notification.Builder(this, "blocker")
+            .setSmallIcon(R.drawable.ic_lock)
+            .setContentTitle("My Tube is protecting you")
+            .setContentText("Your blocks are on")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+        if (android.os.Build.VERSION.SDK_INT >= 34) startForeground(7, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(7, n)
     }
 
     override fun onInterrupt() {}
@@ -83,12 +118,20 @@ class BlockerService : AccessibilityService() {
         running = false
         instance = null
         handler.removeCallbacksAndMessages(null)
-        overlay.hide()
-        Store.flushUsage()
+        runCatching { overlay.hide() }
+        runCatching { Store.flushUsage() }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        try {
+            onEvent(event)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun onEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             // A blocked app is opening. The window list can lag behind this event by up to a second,
             // so cover it now instead of letting it show in the meantime.
@@ -108,7 +151,7 @@ class BlockerService : AccessibilityService() {
     private fun safeCheck() {
         try {
             check()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 

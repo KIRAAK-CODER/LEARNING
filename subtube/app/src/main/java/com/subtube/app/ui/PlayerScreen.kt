@@ -115,6 +115,9 @@ fun PlayerScreen(video: Video, vertical: Boolean, queue: List<Video>, onPlayOthe
     var fullscreen by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     val next = queue.getOrNull(queue.indexOfFirst { it.id == video.id } + 1)?.takeIf { queue.size > 1 }
+    val resumeAt = remember { Resume.get(context, video.id) }
+    var lastSaved by remember { mutableFloatStateOf(0f) }
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
 
     LaunchedEffect(video.id) { Store.update { it.copy(watched = it.watched + video.id) } }
 
@@ -123,11 +126,12 @@ fun PlayerScreen(video: Video, vertical: Boolean, queue: List<Video>, onPlayOthe
     val playerView = remember {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
+            keepScreenOn = true
             initialize(
                 object : AbstractYouTubePlayerListener() {
                     override fun onReady(youTubePlayer: YouTubePlayer) {
                         player = youTubePlayer
-                        youTubePlayer.loadVideo(video.id, 0f)
+                        youTubePlayer.loadVideo(video.id, resumeAt)
                     }
 
                     override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
@@ -142,6 +146,10 @@ fun PlayerScreen(video: Video, vertical: Boolean, queue: List<Video>, onPlayOthe
 
                     override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
                         position = second
+                        if (kotlin.math.abs(second - lastSaved) >= 5) {
+                            lastSaved = second
+                            Resume.set(context, video.id, second, duration)
+                        }
                     }
 
                     override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration_: Float) {
@@ -173,9 +181,43 @@ fun PlayerScreen(video: Video, vertical: Boolean, queue: List<Video>, onPlayOthe
     DisposableEffect(Unit) {
         lifecycle.addObserver(playerView)
         onDispose {
+            Resume.set(context, video.id, position, duration)
+            PlayerBus.playing = false
             lifecycle.removeObserver(playerView)
             playerView.release()
         }
+    }
+
+    LaunchedEffect(phase) {
+        PlayerBus.playing = phase == Phase.PLAYING
+        if (phase == Phase.ENDED) Resume.set(context, video.id, 0f, duration)
+    }
+
+    // Turning the phone sideways goes full screen, like YouTube.
+    LaunchedEffect(orientation) {
+        if (orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !vertical) fullscreen = true
+    }
+
+    // In a playlist, the next lesson starts by itself a few seconds after this one ends.
+    var countdown by remember { mutableStateOf<Int?>(null) }
+    var autoNextOff by remember { mutableStateOf(false) }
+    LaunchedEffect(phase, next, autoNextOff) {
+        countdown = null
+        if (phase != Phase.ENDED || next == null || autoNextOff) return@LaunchedEffect
+        for (s in 5 downTo 1) {
+            countdown = s
+            kotlinx.coroutines.delay(1000)
+        }
+        countdown = null
+        onPlayOther(next)
+    }
+
+    // In picture-in-picture only the video is drawn, with no controls.
+    if (PlayerBus.inPip) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(factory = { (playerView.parent as? ViewGroup)?.removeView(playerView); playerView }, modifier = Modifier.fillMaxSize())
+        }
+        return
     }
 
     DisposableEffect(fullscreen) {
@@ -227,6 +269,13 @@ fun PlayerScreen(video: Video, vertical: Boolean, queue: List<Video>, onPlayOthe
             Box(frame) {
                 AndroidView(factory = { (playerView.parent as? ViewGroup)?.removeView(playerView); playerView }, modifier = Modifier.fillMaxSize())
                 controls()
+                countdown?.let { s ->
+                    Text(
+                        "Next in $s · tap to cancel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.7f)).clickable { autoNextOff = true }.padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                }
             }
         }
         if (!fullscreen) LazyColumn(if (vertical) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -363,4 +412,26 @@ private fun View.findWebView(): WebView? = when (this) {
     is WebView -> this
     is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).findWebView() }
     else -> null
+}
+
+/** What the activity needs to know about the player: whether a video is playing (for picture-in-picture) and whether it is in PiP now. */
+object PlayerBus {
+    var playing by mutableStateOf(false)
+    var inPip by mutableStateOf(false)
+}
+
+/** Where each video was left, so it carries on from there next time. Kept apart from the main state so saving it is cheap. */
+object Resume {
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("resume", android.content.Context.MODE_PRIVATE)
+
+    fun get(c: android.content.Context, id: String): Float = prefs(c).getFloat(id, 0f)
+
+    fun set(c: android.content.Context, id: String, sec: Float, duration: Float) {
+        val p = prefs(c)
+        // Near the start or the end there is nothing worth resuming.
+        if (sec < 15 || (duration > 0 && sec > duration - 20)) p.edit().remove(id).apply()
+        else p.edit().putFloat(id, sec).apply()
+        // Keep only a few hundred videos' worth.
+        if (p.all.size > 300) p.edit().clear().putFloat(id, sec).apply()
+    }
 }
