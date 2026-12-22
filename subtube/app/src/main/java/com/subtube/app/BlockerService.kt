@@ -42,6 +42,9 @@ class BlockerService : AccessibilityService() {
     /** Adult words found in a search box by the last screen scan, if any. */
     private var scanSearch: String? = null
     private var ticks = 0
+    /** The app the user just left with the cover's button; its last moments on screen are not re-covered. */
+    private var leavingPkg = ""
+    private var leavingUntil = 0L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -136,7 +139,8 @@ class BlockerService : AccessibilityService() {
             // A blocked app is opening. The window list can lag behind this event by up to a second,
             // so cover it now instead of letting it show in the meantime.
             val pkg = event.packageName?.toString()
-            val verdict = if (pkg != null && pkg != packageName) runCatching { Blocker.forApp(pkg, Store.state) }.getOrNull() else null
+            val leaving = pkg == leavingPkg && SystemClock.elapsedRealtime() < leavingUntil
+            val verdict = if (pkg != null && pkg != packageName && !leaving) runCatching { Blocker.forApp(pkg, Store.state) }.getOrNull() else null
             if (verdict != null) {
                 holdUntil = SystemClock.elapsedRealtime() + 700
                 apply(verdict)
@@ -170,6 +174,9 @@ class BlockerService : AccessibilityService() {
         if (SystemClock.elapsedRealtime() < testUntil) return
         val root = appRoot() ?: return
         val pkg = root.packageName?.toString() ?: return
+        // On the way out of a blocked app the window list still shows it for a moment (or it shrinks
+        // into a floating player). Covering it again then made the button look like it did nothing.
+        if (pkg == leavingPkg && SystemClock.elapsedRealtime() < leavingUntil) return
         if (pkg != foreground) {
             foreground = pkg
             activeSiteRules = emptyList()
@@ -207,39 +214,66 @@ class BlockerService : AccessibilityService() {
         if (verdict == null) return overlay.hide()
         if (overlay.current == verdict) return
         pauseMedia()
-        overlay.show(verdict, onPrimary = { leave(verdict) }, onOpenSubTube = {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            runCatching { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        overlay.show(verdict, onPrimary = { runCatching { leave(verdict) } }, onOpenSubTube = {
+            runCatching {
+                leavingPkg = foreground
+                leavingUntil = SystemClock.elapsedRealtime() + 2500
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                overlay.hide()
+            }
         })
+    }
+
+    /** Goes to the home screen two ways, because some phones ignore one of them while a cover is up. */
+    private fun goHome(fromPkg: String) {
+        leavingPkg = fromPkg
+        leavingUntil = SystemClock.elapsedRealtime() + 2500
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        runCatching {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        overlay.hide()
     }
 
     /** The button on the cover: leave the blocked thing, and make sure we really left. */
     private fun leave(v: Verdict) {
+        val from = foreground
+        holdUntil = 0
         when (v.kind) {
-            Kind.APP, Kind.SYSTEM -> performGlobalAction(GLOBAL_ACTION_HOME)
+            Kind.APP, Kind.SYSTEM -> goHome(from)
             Kind.SITE, Kind.FEED -> {
-                // Step back off the page. If the page before it is blocked too, leave the app.
+                // Step back off the page. Sites like YouTube keep their own history, so going back
+                // often lands on another page of the same site: then (or if the address can't be
+                // read yet) leave the browser altogether.
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 handler.postDelayed({
-                    scanAt = 0
-                    safeCheck()
-                    if (overlay.current?.kind == v.kind) performGlobalAction(GLOBAL_ACTION_HOME)
-                }, 900)
+                    try {
+                        scanAt = 0
+                        val root = appRoot()
+                        val pkg = root?.packageName?.toString()
+                        if (root != null && pkg == from) {
+                            val still = decide(pkg, root) != null || (v.kind == Kind.SITE && addressBarText(pkg, root) == null)
+                            if (still) goHome(from) else overlay.hide()
+                        } else safeCheck()
+                    } catch (_: Throwable) {
+                        goHome(from)
+                    }
+                }, 700)
             }
             Kind.TEST -> {
                 testUntil = 0
                 overlay.hide()
             }
         }
-        holdUntil = 0
-        handler.postDelayed({ scanAt = 0; safeCheck() }, 350)
+        handler.postDelayed({ scanAt = 0; safeCheck() }, 2700)
     }
 
     /** Shows the cover for a few seconds so the user can see that blocking works on their phone. */
     fun showTest() {
         testUntil = SystemClock.elapsedRealtime() + 8000
         val v = Verdict("This is what a blocked app or website looks like.", "It closes by itself in a few seconds.", Kind.TEST)
-        overlay.show(v, onPrimary = { leave(v) }, onOpenSubTube = null)
+        overlay.show(v, onPrimary = { runCatching { leave(v) } }, onOpenSubTube = null)
         handler.postDelayed({ if (overlay.current?.kind == Kind.TEST) overlay.hide() }, 8000)
     }
 

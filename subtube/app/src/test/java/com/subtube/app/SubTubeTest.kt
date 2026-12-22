@@ -287,12 +287,16 @@ class LogicTest {
         assertTrue(overlayTexts().containsAll(listOf("Keep your promise", "Instagram is blocked", "Close app")))
         tapOverlay("Close app")
         assertEquals(listOf(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME), actions.toList())
+        assertTrue("the cover goes away at once", overlayTexts().isEmpty())
+        // On the way out the blocked app is not covered again.
+        service.apply(null)
 
         service.apply(Verdict("reddit.com", "You blocked this in My Tube.", Kind.SITE))
         assertTrue(overlayTexts().containsAll(listOf("Keep your promise", "reddit.com is blocked", "Close tab")))
         assertFalse("only one cover at a time", overlayTexts().contains("Close app"))
         tapOverlay("Close tab")
         assertEquals(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK, actions.last())
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(3, java.util.concurrent.TimeUnit.SECONDS)
 
         service.apply(null)
         assertTrue(overlayTexts().isEmpty())
