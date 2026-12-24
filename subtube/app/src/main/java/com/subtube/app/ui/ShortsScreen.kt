@@ -54,6 +54,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
+import com.subtube.app.PlayerBridge
 import com.subtube.app.Store
 import com.subtube.app.Video
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,12 +75,15 @@ fun ShortsScreen(shorts: List<Video>, start: Video, onChannel: (Video) -> Unit, 
     var playing by remember { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
 
+    val bridge = remember { PlayerBridge(context) }
+
     BackHandler(onBack = onBack)
 
     val playerView = remember {
         YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
             keepScreenOn = true
+            findWebView()?.let(bridge::attach)
             initialize(
                 object : AbstractYouTubePlayerListener() {
                     override fun onReady(youTubePlayer: YouTubePlayer) {
@@ -102,7 +106,7 @@ fun ShortsScreen(shorts: List<Video>, start: Video, onChannel: (Video) -> Unit, 
         }
     }
     remember(playerView) {
-        playerView.findWebViewIn()?.webViewClient = object : WebViewClient() {
+        playerView.findWebView()?.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame || request.hasGesture()
         }
     }
@@ -162,10 +166,4 @@ fun ShortsScreen(shorts: List<Video>, start: Video, onChannel: (Video) -> Unit, 
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
         }
     }
-}
-
-private fun android.view.View.findWebViewIn(): WebView? = when (this) {
-    is WebView -> this
-    is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).findWebViewIn() }
-    else -> null
 }

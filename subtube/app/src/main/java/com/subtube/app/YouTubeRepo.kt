@@ -1,5 +1,6 @@
 package com.subtube.app
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -121,7 +122,9 @@ object YouTubeRepo {
                     val avatar = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
                     // YouTube puts the @handle in subscriberCountText on this page.
                     val handle = text(r.opt("subscriberCountText")).takeIf { it.startsWith("@") }.orEmpty()
-                    Channel(id, text(r.opt("title")), fixUrl(avatar), handle)
+                    // ... and the subscriber count in videoCountText.
+                    val subs = listOf("videoCountText", "subscriberCountText").map { text(r.opt(it)) }.firstOrNull { it.contains("subscriber") }.orEmpty()
+                    Channel(id, text(r.opt("title")), fixUrl(avatar), handle, subscribers = Import.count(subs))
                 }.distinctBy { it.id }.take(12)
             }
         }
@@ -139,7 +142,14 @@ object YouTubeRepo {
         when {
             id != null && !e.contains("@") -> runCatching { channelFromPage("https://www.youtube.com/channel/$id") }.getOrNull()
                 ?: fallbackName.takeIf { it.isNotBlank() }?.let { Channel(id, it, "", "") }
-            else -> runCatching { searchChannels(e).firstOrNull() }.getOrNull()
+            // An exact handle or link; if it was misread, the name still finds the channel.
+            e.startsWith("@") || e.contains("youtube.com/") -> runCatching { searchChannels(e).firstOrNull() }.getOrNull()
+                ?: fallbackName.takeIf { it.isNotBlank() && it != e }?.let { n -> runCatching { Import.best(n, searchChannels(n)) }.getOrNull() }
+            else -> {
+                // One retry: with forty names in a row, a dropped connection should not lose a channel.
+                val results = runCatching { searchChannels(e) }.getOrNull() ?: runCatching { delay(800); searchChannels(e) }.getOrNull()
+                results?.let { Import.best(e, it) }
+            }
         }
     }
 

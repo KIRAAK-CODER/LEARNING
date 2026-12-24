@@ -1,5 +1,25 @@
 package com.subtube.app
 
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import com.subtube.app.ui.Page
+import com.subtube.app.ui.Phase
+import com.subtube.app.ui.PlayerControls
+import com.subtube.app.ui.PlayerSettingsList
+import com.subtube.app.ui.SubTubeTheme
+import org.junit.Assert.assertEquals
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
@@ -49,6 +69,45 @@ class ScreenshotTest {
         view.draw(android.graphics.Canvas(bitmap))
         File("build/screenshots").mkdirs()
         File("build/screenshots/4-cover.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun player() {
+        val calls = ArrayList<String>()
+        val video = Video("0e3GPea1Tyg", "456,000 Squid Game In Real Life!", "UC1", "MrBeast", "", "25:42", "3 years ago", 1)
+        val tracks = listOf("en-US.4" to "English (US) original", "hi.3" to "Hindi", "ta.3" to "Tamil", "te.3" to "Telugu")
+        val info = PlayerInfo(
+            "x", false, tracks.map { PlayerInfo.Option(it.first, it.second, it.first == "en-US.4") }, "hi.3",
+            listOf(PlayerInfo.Option("hd1080", "1080p"), PlayerInfo.Option("hd720", "720p")), "hd720", listOf(PlayerInfo.Option("en|", "English")), "en|",
+        )
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                SubTubeTheme {
+                    Column(Modifier.fillMaxSize().background(Color(0xFF212121))) {
+                        for (playing in listOf(false, true)) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF35506B))) {
+                            PlayerControls(
+                                video, if (playing) Phase.PLAYING else Phase.PAUSED, true, { 312f }, { 0.4f }, 1542f, false, video, null, true, true,
+                                onPlayPause = { calls += "play" }, onReplay = {}, onSeek = { calls += "seek" }, onSeekBy = { calls += "skip$it" }, onBoost = {},
+                                onCaptions = { calls += "cc" }, onSettings = { calls += "settings" }, onFullscreen = { calls += "full$it" },
+                                onNext = { calls += "next" }, onPrevious = {}, onBack = {},
+                            )
+                        }
+                        PlayerSettingsList(Page.MAIN, info, "auto", 2, { calls += it.name }, {}, {}, {}, {}, {})
+                        PlayerSettingsList(Page.AUDIO, info, "auto", 2, {}, { calls += it.id }, {}, {}, {}, {})
+                    }
+                }
+            }
+        }
+        shot("11-player")
+        for (label in listOf("Play", "Video settings", "Turn captions off", "Next video", "Full screen")) compose.onNodeWithContentDescription(label).performClick()
+        compose.onNodeWithText("Tamil").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("play", "settings", "cc", "next", "fulltrue", "ta.3"), calls.toList())
+        calls.clear()
+        // Double-tap the right side of the playing video to skip ahead.
+        compose.onAllNodesWithTag("player-controls")[1].performTouchInput { doubleClick(Offset(width * 0.85f, height * 0.5f)) }
+        compose.waitForIdle()
+        assertEquals(listOf("skip10"), calls.toList())
     }
 
     @Test

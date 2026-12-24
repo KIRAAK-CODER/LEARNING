@@ -54,6 +54,18 @@ class BlockOverlay(private val service: AccessibilityService) {
         }
     }
 
+    private var primary: TextView? = null
+
+    /** Shows that the tap was heard while the work is done, and ignores further taps until then. */
+    fun busy(label: String) {
+        primary?.apply { text = label; alpha = 0.6f; isEnabled = false }
+    }
+
+    fun ready() {
+        val kind = current?.kind ?: return
+        primary?.apply { text = primaryLabel(kind); alpha = 1f; isEnabled = true }
+    }
+
     fun hide() {
         view?.let { runCatching { wm.removeViewImmediate(it) } }
         view = null
@@ -98,6 +110,7 @@ class BlockOverlay(private val service: AccessibilityService) {
             background = GradientDrawable().apply { cornerRadius = dp(28).toFloat(); setColor(0xFFF1F1F1.toInt()) }
             setPadding(0, dp(16), 0, dp(16))
             setOnClickListener { onPrimary() }
+            primary = this
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         if (onOpenSubTube != null) bottom.addView(text("Open My Tube instead", 15f, 0xFFA6A6A6.toInt()).apply {
             setPadding(0, dp(16), 0, dp(8))

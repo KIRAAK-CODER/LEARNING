@@ -3,6 +3,7 @@ package com.subtube.app.ui
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -51,7 +52,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text as ReadText
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.subtube.app.Channel
 import com.subtube.app.Import
@@ -75,19 +79,47 @@ private class Found(val entry: Import.Entry) {
     var picked by mutableStateOf(false)
 }
 
-/** Reads the text in a screenshot on the phone itself; nothing is uploaded. */
-private suspend fun readScreenshot(context: Context, uri: Uri): List<String> {
-    val image = withContext(Dispatchers.IO) { InputImage.fromFilePath(context, uri) }
-    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    return try {
-        suspendCancellableCoroutine { cont ->
-            recognizer.process(image)
-                .addOnSuccessListener { r -> cont.resume(r.textBlocks.flatMap { b -> b.lines.map { it.text } }) }
-                .addOnFailureListener { cont.resumeWithException(it) }
+/**
+ * Reads the text in a screenshot on the phone itself; nothing is uploaded. Small pictures (sent
+ * through WhatsApp, say) are enlarged first, and long scrolling ones are read in pieces, because
+ * the reader misses small text in both.
+ */
+private suspend fun readScreenshot(context: Context, uri: Uri): List<Import.Line> = withContext(Dispatchers.Default) {
+    val full = context.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return@withContext emptyList()
+    val w = full.width
+    val tall = (w * 2.4f).toInt()
+    val overlap = w / 6
+    val latin = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    val hindi = TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+    try {
+        val out = ArrayList<Import.Line>()
+        var top = 0
+        while (true) {
+            val h = minOf(tall, full.height - top)
+            val piece = android.graphics.Bitmap.createBitmap(full, 0, top, w, h)
+            val scale = if (w < 1000) 1440f / w else 1f
+            val sharp = if (scale > 1f) android.graphics.Bitmap.createScaledBitmap(piece, (w * scale).toInt(), (h * scale).toInt(), true) else piece
+            val image = InputImage.fromBitmap(sharp, 0)
+            fun lines(t: ReadText?) = t?.textBlocks.orEmpty().flatMap { it.lines }.mapNotNull { l ->
+                l.boundingBox?.let { r ->
+                    Import.Line(l.text, r.left / scale / w, (r.top / scale + top) / w, (r.bottom / scale + top) / w)
+                }
+            }
+            val found = Import.mergeReadings(lines(latin.read(image)), lines(runCatching { hindi.read(image) }.getOrNull()))
+            // Lines in the overlap of two pieces are read twice; keep the first reading.
+            out += found.filter { f -> out.none { kotlin.math.abs(it.top - f.top) < f.height * 0.6f && kotlin.math.abs(it.left - f.left) < 0.03f } }
+            if (top + h >= full.height) break
+            top += tall - overlap
         }
+        out
     } finally {
-        recognizer.close()
+        latin.close()
+        hindi.close()
     }
+}
+
+private suspend fun TextRecognizer.read(image: InputImage): ReadText = suspendCancellableCoroutine { cont ->
+    process(image).addOnSuccessListener { cont.resume(it) }.addOnFailureListener { cont.resumeWithException(it) }
 }
 
 /**
@@ -129,20 +161,29 @@ fun ImportScreen(onBack: () -> Unit) {
                     }
                 }
             }.awaitAll()
+            // The same channel read twice (overlapping screenshots, or a misread name) is listed once.
+            val seen = HashSet<String>()
+            rows.removeAll { f -> f.channel?.let { !seen.add(it.id) } == true }
         }
     }
 
-    val screenshots = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+    val screenshots = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val lines = ArrayList<String>()
+            val names = ArrayList<Import.Entry>()
+            var unread = 0
             uris.forEachIndexed { i, uri ->
                 reading = "Reading screenshot ${i + 1} of ${uris.size}…"
-                runCatching { lines += readScreenshot(context, uri) }
+                val found = runCatching { Import.namesFromLayout(readScreenshot(context, uri)) }.getOrDefault(emptyList())
+                if (found.isEmpty()) unread++
+                names += found
             }
             reading = null
-            val names = Import.namesFromScreenshot(lines)
-            if (names.isEmpty()) message = "No channel names could be read. Use a clear screenshot of Subscriptions → All." else lookUp(names)
+            if (names.isEmpty()) message = "No channel names could be read. Use a clear screenshot of Subscriptions → All."
+            else {
+                lookUp(names.distinctBy { it.label.lowercase() })
+                if (unread > 0) message = "$unread of ${uris.size} screenshots had no readable channel names. Take those again."
+            }
         }
     }
 
@@ -176,7 +217,7 @@ fun ImportScreen(onBack: () -> Unit) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Source(Icons.Rounded.Image, "From screenshots", "In YouTube open Subscriptions → All, take screenshots while scrolling, pick them all here") {
-                        screenshots.launch("image/*")
+                        screenshots.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }
                     Source(Icons.Rounded.ContentPaste, "Paste a list", "Channel names, @handles or links, one per line") { pasting = true }
                     Source(Icons.Rounded.Description, "Google Takeout file", "subscriptions.csv (or the whole Takeout .zip) from takeout.google.com → YouTube") {

@@ -385,6 +385,70 @@ class LogicTest {
     }
 
     @Test
+    fun closeTabHoldsTheTabsButtonAndPicksCloseTab() {
+        // The page itself may say "Close tab"; only the browser's own buttons count.
+        val page = node("android.webkit.WebView", "YouTube", 200, null, node("android.widget.Button", "Close tab", 300).apply { isClickable = true })
+        val button = node("android.widget.ImageButton", null, 40, "com.android.chrome:id/tab_switcher_button").apply { isLongClickable = true }
+        val chrome = node("android.widget.FrameLayout", null, 0, null, button, page)
+        assertEquals("com.android.chrome:id/tab_switcher_button", TabCloser.tabsButton(chrome)?.viewIdResourceName)
+        assertNull(TabCloser.closeItem(chrome))
+        assertNull(TabCloser.closeButton(chrome))
+        // A browser we have no id for: the button says how many tabs there are.
+        val other = node("android.widget.ImageButton", null, 40).apply { isLongClickable = true; contentDescription = "3 open tabs" }
+        assertEquals("3 open tabs", TabCloser.tabsButton(node("android.widget.FrameLayout", null, 0, null, other))?.contentDescription)
+
+        for (label in listOf("Close tab", "टैब बंद करें")) {
+            val menu = node("android.widget.ListView", null, 0, null, node("android.widget.TextView", label, 60).apply { isClickable = true }, node("android.widget.TextView", "New tab", 100).apply { isClickable = true })
+            assertEquals(label, TabCloser.closeItem(menu)?.text)
+            assertEquals(label, TabCloser.firstItem(menu)?.text)
+        }
+    }
+
+    @Test
+    fun screenshotLayoutKeepsNamesAndDropsLogosAndButtons() {
+        fun l(text: String, left: Float, top: Float, h: Float = 0.04f) = Import.Line(text, left, top, top + h)
+        val lines = listOf(
+            l("9:41", 0.05f, 0.02f), l("All subscriptions", 0.16f, 0.12f, 0.055f), l("A-Z", 0.05f, 0.2f),
+            l("VENOM", 0.06f, 0.31f, 0.02f), l("Venom Tech", 0.21f, 0.30f), l("PW", 0.07f, 0.46f), l("Physics Wallah - Alakh…", 0.21f, 0.45f),
+            l("Apna College", 0.212f, 0.60f), l("@ApnaCollegeOfficial • 6M subscribers", 0.21f, 0.65f, 0.03f),
+            l("खान सर", 0.208f, 0.80f), l("Home", 0.06f, 2.0f, 0.025f), l("Subscriptions", 0.6f, 2.0f, 0.025f),
+        )
+        val names = Import.namesFromLayout(lines)
+        assertEquals(listOf("Venom Tech", "Physics Wallah - Alakh", "Apna College", "खान सर"), names.map { it.label })
+        assertEquals("@ApnaCollegeOfficial", names[2].query)
+        // Hindi comes from the Hindi reading, the rest from the Latin one.
+        val merged = Import.mergeReadings(listOf(l("Venom Tech", 0.21f, 0.3f), l("GIR R", 0.21f, 0.45f)), listOf(l("Venorn Tech", 0.21f, 0.3f), l("खान सर", 0.21f, 0.45f)))
+        assertEquals(listOf("Venom Tech", "खान सर"), merged.map { it.text })
+        // The right channel is picked even when YouTube lists another one first.
+        val results = listOf(Channel("1", "Tech Burner Shorts", "", ""), Channel("2", "Tech Burner", "", ""))
+        assertEquals("2", Import.best("Tech Burner", results)?.id)
+        // A tiny copy with the exact name loses to the real, slightly differently named channel.
+        val copies = listOf(Channel("1", "Physics Wallah Alakh", "", "", subscribers = 40), Channel("2", "Physics Wallah - Alakh Pandey", "", "", subscribers = Import.count("14.2M subscribers")))
+        assertEquals("2", Import.best("Physics Wallah - Alakh", copies)?.id)
+    }
+
+    @Test
+    fun playerReadsAudioTracksAndRemembersTheLanguage() {
+        val json = """{"video":"%s","ad":false,"audio":[{"id":"ar.3","name":"Arabic","original":false},{"id":"en-US.4","name":"English (US) original","original":true},{"id":"hi.3","name":"Hindi","original":false}],
+            "audioNow":"und","quality":[{"id":"hd1080","name":"1080p"},{"id":"large","name":"480p"}],"qualityNow":"large","cc":[{"id":"en|","name":"English"}],"ccNow":""}"""
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val i = PlayerInfo.parse(json.format("a"))
+        assertEquals("English (US) original", i.audioTrack?.name)
+        assertEquals("en-US.4", PlayerInfo.inLanguage(i.audio, "en")?.id)
+        assertEquals("large", PlayerInfo.qualityFor(i.quality, "hd720")?.id)
+        val b = PlayerBridge(context)
+        b.received(i)
+        b.chooseAudio(i.audio[2])
+        assertEquals("Hindi", b.info.audioTrack?.name)
+        assertEquals("hi", context.getSharedPreferences("player", 0).getString("audio", ""))
+        b.toggleCaptions()
+        assertEquals("en|", b.info.captionNow)
+        b.toggleCaptions()
+        assertEquals("", b.info.captionNow)
+        assertTrue("the script ships with the app", context.assets.open("player_bridge.js").bufferedReader().readText().contains("setAudioTrack"))
+    }
+
+    @Test
     fun importReadsScreenshotsListsAndTakeout() {
         val shot = listOf(
             "9:41", "Subscriptions", "All", "Most relevant", "Venom Tech", "Veritasium •", "New content", "1.2M subscribers",
@@ -508,6 +572,13 @@ class LogicTest {
         val byLink = YouTubeRepo.searchChannels("youtube.com/@mkbhd").single()
         assertEquals("Marques Brownlee", byHandle.name)
         assertEquals(byHandle.id, byLink.id)
+
+        // Names as a screenshot reader gives them: misread, cut short, or in Hindi.
+        for ((read, real) in listOf("Veritasiurn" to "Veritasium", "Physics Wallah - Alakh" to "Physics Wallah", "Apna College" to "Apna College", "MrBeast" to "MrBeast")) {
+            val c = YouTubeRepo.resolve(read, read)
+            println("resolve $read -> $c")
+            assertTrue("$read -> ${c?.name}", c != null && c.name.contains(real))
+        }
 
         Store.addChannel(found[0])
         Store.addChannel(byHandle)

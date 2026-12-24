@@ -45,6 +45,8 @@ class BlockerService : AccessibilityService() {
     /** The app the user just left with the cover's button; its last moments on screen are not re-covered. */
     private var leavingPkg = ""
     private var leavingUntil = 0L
+    /** While a tab is being closed the cover stays up, whatever the browser shows in between. */
+    private var closingUntil = 0L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -171,7 +173,7 @@ class BlockerService : AccessibilityService() {
     }
 
     private fun check() {
-        if (SystemClock.elapsedRealtime() < testUntil) return
+        if (SystemClock.elapsedRealtime() < testUntil || SystemClock.elapsedRealtime() < closingUntil) return
         val root = appRoot() ?: return
         val pkg = root.packageName?.toString() ?: return
         // On the way out of a blocked app the window list still shows it for a moment (or it shrinks
@@ -214,15 +216,44 @@ class BlockerService : AccessibilityService() {
         if (verdict == null) return overlay.hide()
         if (overlay.current == verdict) return
         pauseMedia()
-        overlay.show(verdict, onPrimary = { runCatching { leave(verdict) } }, onOpenSubTube = {
-            runCatching {
-                leavingPkg = foreground
-                leavingUntil = SystemClock.elapsedRealtime() + 2500
+        overlay.show(verdict, onPrimary = { runCatching { leave(verdict) } }, onOpenSubTube = { runCatching { openMyTube() } })
+    }
+
+    /**
+     * Brings My Tube to the front. Not by way of the home screen: Android holds back apps that try to
+     * open right after Home was pressed, which left the user on the home screen instead. The cover
+     * stays until My Tube is up, and the request is repeated in other ways if the phone ignores it.
+     */
+    private fun openMyTube() {
+        overlay.busy("Opening My Tube…")
+        val from = foreground
+        leavingPkg = from
+        leavingUntil = SystemClock.elapsedRealtime() + 3200
+        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        fun arrived() = appRootPackage() == packageName
+        fun viaPendingIntent() = runCatching {
+            val pi = android.app.PendingIntent.getActivity(this, 1, intent, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            val options = if (android.os.Build.VERSION.SDK_INT >= 34) android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle() else null
+            pi.send(this, 0, null, null, null, null, options)
+        }
+        runCatching { startActivity(intent) }
+        handler.postDelayed({ if (arrived()) overlay.hide() else viaPendingIntent() }, 900)
+        handler.postDelayed({
+            if (!arrived()) {
                 performGlobalAction(GLOBAL_ACTION_HOME)
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                overlay.hide()
+                handler.postDelayed({ runCatching { startActivity(intent) } }, 300)
             }
-        })
+            overlay.hide()
+        }, 2000)
+        handler.postDelayed({ scanAt = 0; safeCheck() }, 3400)
+    }
+
+    /** The package in front, counting My Tube itself even while the cover is up. */
+    private fun appRootPackage(): String? {
+        val apps = runCatching { windows }.getOrNull().orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val w = apps.firstOrNull { it.isFocused } ?: apps.firstOrNull { it.isActive } ?: apps.firstOrNull()
+        return (runCatching { w?.root }.getOrNull() ?: runCatching { rootInActiveWindow }.getOrNull())?.packageName?.toString()
     }
 
     /** Goes to the home screen two ways, because some phones ignore one of them while a cover is up. */
@@ -242,31 +273,89 @@ class BlockerService : AccessibilityService() {
         holdUntil = 0
         when (v.kind) {
             Kind.APP, Kind.SYSTEM -> goHome(from)
-            Kind.SITE, Kind.FEED -> {
-                // Step back off the page. Sites like YouTube keep their own history, so going back
-                // often lands on another page of the same site: then (or if the address can't be
-                // read yet) leave the browser altogether.
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                handler.postDelayed({
-                    try {
-                        scanAt = 0
-                        val root = appRoot()
-                        val pkg = root?.packageName?.toString()
-                        if (root != null && pkg == from) {
-                            val still = decide(pkg, root) != null || (v.kind == Kind.SITE && addressBarText(pkg, root) == null)
-                            if (still) goHome(from) else overlay.hide()
-                        } else safeCheck()
-                    } catch (_: Throwable) {
-                        goHome(from)
-                    }
-                }, 700)
-            }
+            Kind.SITE -> closeTab(from)
+            Kind.FEED -> stepBack(from) { goHome(from) }
             Kind.TEST -> {
                 testUntil = 0
                 overlay.hide()
             }
         }
         handler.postDelayed({ scanAt = 0; safeCheck() }, 2700)
+    }
+
+    /** Goes back one page or screen, and calls [stillThere] if that did not get away from what is blocked. */
+    private fun stepBack(from: String, stillThere: () -> Unit) {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({
+            closingUntil = 0
+            try {
+                if (stillBlocked(from)) stillThere() else { overlay.ready(); safeCheck() }
+            } catch (_: Throwable) {
+                stillThere()
+            }
+        }, 700)
+    }
+
+    private fun stillBlocked(pkg: String): Boolean {
+        scanAt = 0
+        val root = appRoot() ?: return false
+        return root.packageName?.toString() == pkg && decide(pkg, root) != null
+    }
+
+    /**
+     * Closes only the tab with the blocked page and leaves the browser open on the next one, the way
+     * a person would: hold the tabs button, then pick "Close tab". The cover hides the menu meanwhile.
+     */
+    private fun closeTab(from: String) {
+        overlay.busy("Closing…")
+        closingUntil = SystemClock.elapsedRealtime() + 6000
+        val windowsBefore = rootsOf(from).size
+
+        fun finish() {
+            closingUntil = 0
+            scanAt = 0
+            overlay.ready()
+            safeCheck()
+        }
+        // No way to close the tab: go back a page, or else open a blank start page over it.
+        fun otherwise() {
+            closingUntil = SystemClock.elapsedRealtime() + 3500
+            stepBack(from) {
+                val known = from in BROWSER_URL_IDS || from in otherBrowsers
+                if (!known || runCatching { startActivity(startPage(from)) }.isFailure) return@stepBack goHome(from)
+                closingUntil = SystemClock.elapsedRealtime() + 2500
+                handler.postDelayed({ if (runCatching { stillBlocked(from) }.getOrDefault(true)) { closingUntil = 0; goHome(from) } else finish() }, 1500)
+            }
+        }
+        fun pickClose(tries: Int) {
+            val roots = rootsOf(from)
+            val item = roots.firstNotNullOfOrNull { TabCloser.closeItem(it) }
+                // A menu in a language we don't know: in Chrome's menu "Close tab" is always the first line.
+                ?: if (tries <= 3 && roots.size > windowsBefore && from in BROWSER_URL_IDS) TabCloser.firstItem(roots.last()) else null
+            when {
+                item != null && TabCloser.click(item) -> handler.postDelayed(::finish, 700)
+                tries > 0 -> handler.postDelayed({ pickClose(tries - 1) }, 150)
+                else -> otherwise()
+            }
+        }
+        val roots = rootsOf(from)
+        // A page opened inside another app (a Chrome custom tab) has its own close button.
+        val direct = roots.firstNotNullOfOrNull { TabCloser.closeButton(it) }
+        val tabs = roots.firstNotNullOfOrNull { TabCloser.tabsButton(it) }
+        when {
+            tabs != null && tabs.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) -> handler.postDelayed({ pickClose(8) }, 200)
+            direct != null && TabCloser.click(direct) -> handler.postDelayed(::finish, 700)
+            else -> otherwise()
+        }
+    }
+
+    /** Reuses the blocked tab where the browser allows it, so nothing of the page is left behind. */
+    private fun startPage(pkg: String) = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/")).setPackage(pkg)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    private fun rootsOf(pkg: String): List<AccessibilityNodeInfo> {
+        val all = runCatching { windows }.getOrNull().orEmpty().mapNotNull { w -> runCatching { w.root }.getOrNull() }
+        return (all.ifEmpty { listOfNotNull(runCatching { rootInActiveWindow }.getOrNull()) }).filter { it.packageName?.toString() == pkg }
     }
 
     /** Shows the cover for a few seconds so the user can see that blocking works on their phone. */

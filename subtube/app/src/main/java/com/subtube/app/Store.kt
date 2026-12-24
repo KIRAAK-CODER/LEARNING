@@ -32,6 +32,8 @@ data class Channel(
     val handle: String,
     /** Trusted-clock time at which a temporary channel removes itself; 0 = keep. */
     val expiresAt: Long = 0,
+    /** Only known for search results, where it helps tell a real channel from a copy. Not saved. */
+    val subscribers: Long = 0,
 )
 
 data class Video(

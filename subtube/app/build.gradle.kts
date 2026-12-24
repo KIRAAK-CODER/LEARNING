@@ -14,8 +14,8 @@ android {
         applicationId = "com.subtube.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.8.1"
+        versionCode = 11
+        versionName = "1.9"
         // Phones only: keeps the on-device text reader (for subscription screenshots) small.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -57,6 +57,7 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                it.maxParallelForks = 2
                 it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             }
@@ -77,6 +78,10 @@ dependencies {
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:13.1.0")
     // Reads channel names from subscription screenshots, on the phone, with no account or upload.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Reads Hindi channel names in screenshots.
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+    // Reaches the audio tracks, quality and captions of YouTube's embedded player.
+    implementation("androidx.webkit:webkit:1.12.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

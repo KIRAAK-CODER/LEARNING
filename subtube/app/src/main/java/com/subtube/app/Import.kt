@@ -26,9 +26,65 @@ object Import {
     private val COUNTS = Regex("^[\\d.,]+\\s*[kmb]?\\s*(subscribers?|videos?|views?|%)?$", RegexOption.IGNORE_CASE)
     private val AGO = Regex("\\b(ago|minutes?|hours?|days?|weeks?|months?|years?|views?|subscribers?|watching)\\b", RegexOption.IGNORE_CASE)
 
+    /** One line of text in a screenshot and where it sits, as fractions of the screenshot's width. */
+    data class Line(val text: String, val left: Float, val top: Float, val bottom: Float) {
+        val height get() = bottom - top
+    }
+
+    private val HANDLE = Regex("@[\\p{L}\\p{N}._-]{3,30}")
+
+    /**
+     * Channel names from a screenshot, using where each line sits. In a subscriptions list the names
+     * all start at the same distance from the left, so whatever is written inside the channel
+     * pictures, on buttons and in the bars is left out. An @handle under a name identifies the channel
+     * exactly, so it is what gets looked up.
+     */
+    fun namesFromLayout(lines: List<Line>): List<Entry> {
+        // The left edge shared by the most lines that could be names.
+        val possible = lines.filter { namesFromScreenshot(listOf(it.text)).isNotEmpty() }
+        val column = possible.maxByOrNull { a -> possible.count { kotlin.math.abs(it.left - a.left) < 0.025f } }
+            ?.let { a -> possible.filter { kotlin.math.abs(it.left - a.left) < 0.025f } }.orEmpty()
+        if (column.size < 3) return namesFromScreenshot(lines.map { it.text })
+        // On a list page the names are one size; a much taller or smaller line is a heading or a note.
+        val size = column.map { it.height }.sorted()[column.size / 2]
+        val names = column.filter { it.height in size * 0.6f..size * 1.6f && !it.text.trim().startsWith("@") }.sortedBy { it.top }
+        return names.flatMap { n ->
+            val label = namesFromScreenshot(listOf(n.text)).firstOrNull()?.label ?: return@flatMap emptyList()
+            val handle = lines.firstOrNull { it.top > n.top && it.top - n.bottom < size * 1.2f && kotlin.math.abs(it.left - n.left) < 0.04f && HANDLE.containsMatchIn(it.text) }
+            listOf(Entry(handle?.let { HANDLE.find(it.text)!!.value.trimEnd('.', '-') } ?: label, label))
+        }.distinctBy { it.label.lowercase() }
+    }
+
+    /**
+     * The same screenshot read twice, once for Latin letters and once for Hindi. Lines with Hindi in
+     * them come from the second reading, everything else from the first.
+     */
+    fun mergeReadings(latin: List<Line>, hindi: List<Line>): List<Line> {
+        val better = hindi.filter { l -> l.text.count { it in '\u0900'..'\u097F' } >= 2 }
+        return latin.filter { l -> better.none { h -> minOf(l.bottom, h.bottom) - maxOf(l.top, h.top) > 0.5f * minOf(l.height, h.height) && kotlin.math.abs(l.left - h.left) < 0.08f } } + better
+    }
+
+    /**
+     * The one of YouTube's results that is really [asked]. Popular channels have tiny copies with the
+     * very same name, so audience counts as well as the name: an exact name is worth a hundred times
+     * the subscribers, no more.
+     */
+    fun best(asked: String, results: List<Channel>): Channel? {
+        fun exact(c: Channel) = norm(c.name) == norm(asked) || norm(c.handle) == norm(asked)
+        return results.filter { exact(it) || sameName(asked, it.name) }
+            .maxByOrNull { kotlin.math.log10(it.subscribers + 1.0) + if (exact(it)) 2 else 0 } ?: results.firstOrNull()
+    }
+
+    /** "14.2M subscribers" -> 14200000. */
+    fun count(text: String): Long {
+        val m = Regex("([\\d.,]+)\\s*([KMB]?)", RegexOption.IGNORE_CASE).find(text) ?: return 0
+        val n = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return 0
+        return (n * when (m.groupValues[2].uppercase()) { "K" -> 1e3; "M" -> 1e6; "B" -> 1e9; else -> 1.0 }).toLong()
+    }
+
     /** The lines of a subscriptions screenshot that look like channel names. */
     fun namesFromScreenshot(lines: List<String>): List<Entry> = lines
-        .map { it.trim().trimEnd('•', '·', '.', ' ').trimStart('•', '·', '@', ' ') }
+        .map { it.trim().trimEnd('•', '·', '.', '…', ' ').trimStart('•', '·', '@', ' ') }
         .filter { l ->
             l.length in 2..40 &&
                 l.lowercase() !in NOISE &&
@@ -71,7 +127,7 @@ object Import {
     }.distinctBy { it.query }
 
     // "rn" is the classic misreading of "m" in screenshots, so both sides treat them alike.
-    private fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).lowercase().filter { it.isLetterOrDigit() }.replace("rn", "m")
+    private fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).lowercase().filter { it.isLetterOrDigit() || it in '\u0900'..'\u097F' }.replace("rn", "m")
 
     /** Whether the channel YouTube found really is the one asked for, so wrong guesses start unticked. */
     fun sameName(asked: String, found: String): Boolean {
